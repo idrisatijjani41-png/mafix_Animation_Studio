@@ -1,12 +1,10 @@
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:flutter/animation.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -409,8 +407,26 @@ class _StudioEditorScreenState extends State<StudioEditorScreen> with SingleTick
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('Portrait 9:16 · 24 FPS · First audio track if available'),
           const SizedBox(height: 12),
-          RadioListTile<int>(value: 720, groupValue: quality, onChanged: (v) => setDialogState(() => quality = v!), title: const Text('720p (recommended)')),
-          RadioListTile<int>(value: 1080, groupValue: quality, onChanged: (v) => setDialogState(() => quality = v!), title: const Text('1080p (slower, more storage)')),
+          RadioGroup<int>(
+            groupValue: quality,
+            onChanged: (value) {
+              if (value != null) {
+                setDialogState(() => quality = value);
+              }
+            },
+            child: const Column(
+              children: [
+                RadioListTile<int>(
+                  value: 720,
+                  title: Text('720p (recommended)'),
+                ),
+                RadioListTile<int>(
+                  value: 1080,
+                  title: Text('1080p (slower, more storage)'),
+                ),
+              ],
+            ),
+          ),
         ]),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, quality), child: const Text('Export'))],
       )),
@@ -601,7 +617,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen> with SingleTick
 
   Widget _rigDropdown({required String label, required String value, required List<String> values, required ValueChanged<String?> onChanged}) =>
       DropdownButtonFormField<String>(
-        value: value,
+        initialValue: value,
         isExpanded: true,
         decoration: InputDecoration(labelText: label, isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7), border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
         style: const TextStyle(fontSize: 11, color: Colors.white),

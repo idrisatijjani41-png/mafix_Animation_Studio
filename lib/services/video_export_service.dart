@@ -46,7 +46,7 @@ class VideoExportService {
       '-i', '${framesDirectory.path}/frame_%06d.png',
     ];
     if (hasAudio) {
-      args.addAll(['-i', audioPath!]);
+      args.addAll(['-i', audioPath]);
     }
     args.addAll([
       '-t', duration.toStringAsFixed(3),

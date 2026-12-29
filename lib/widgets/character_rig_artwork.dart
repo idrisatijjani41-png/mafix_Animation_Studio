@@ -75,7 +75,7 @@ class _CharacterRigPainter extends CustomPainter {
     canvas.scale(scale / 180, scale / 180);
 
     // Ground shadow.
-    fill.color = Colors.black.withOpacity(.12);
+    fill.color = Colors.black.withValues(alpha: .12);
     canvas.drawOval(Rect.fromCenter(center: Offset(0, 79), width: 90, height: 13), fill);
 
     // Leg rig: hip -> knee -> ankle. Angles are animated by the motion preset.

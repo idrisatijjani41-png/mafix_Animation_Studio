@@ -2,7 +2,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 class AssetArtwork extends StatelessWidget {
-  const AssetArtwork({super.key, required this.source, this.fit = BoxFit.contain});
+  const AssetArtwork({
+    super.key,
+    required this.source,
+    this.fit = BoxFit.contain,
+  });
   final String source;
   final BoxFit fit;
 
@@ -10,7 +14,13 @@ class AssetArtwork extends StatelessWidget {
   Widget build(BuildContext context) {
     if (source.startsWith('file:')) {
       final file = File(source.substring(5));
-      if (file.existsSync()) return Image.file(file, fit: fit, errorBuilder: (_, __, ___) => const _Fallback());
+      if (file.existsSync()) {
+        return Image.file(
+          file,
+          fit: fit,
+          errorBuilder: (_, __, ___) => const _Fallback(),
+        );
+      }
     }
     return CustomPaint(painter: _ArtworkPainter(source), child: const SizedBox.expand());
   }
@@ -19,7 +29,8 @@ class AssetArtwork extends StatelessWidget {
 class _Fallback extends StatelessWidget {
   const _Fallback();
   @override
-  Widget build(BuildContext context) => const Center(child: Icon(Icons.image_not_supported_outlined));
+  Widget build(BuildContext context) =>
+      const Center(child: Icon(Icons.image_not_supported_outlined));
 }
 
 class _ArtworkPainter extends CustomPainter {

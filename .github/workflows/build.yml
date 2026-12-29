@@ -41,7 +41,7 @@ jobs:
         run: flutter --version && dart --version && java -version
 
       - name: Build and verify project
-        run: ./build_android.sh
+        run: bash ./build_android.sh
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

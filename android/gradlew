@@ -1,0 +1,26 @@
+#!/usr/bin/env sh
+set -eu
+APP_HOME="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+WRAPPER_JAR="$APP_HOME/gradle/wrapper/gradle-wrapper.jar"
+
+# The binary wrapper JAR is generated from the installed Flutter template on
+# first use, so this repository can remain text-only until its first build.
+if [ ! -f "$WRAPPER_JAR" ]; then
+  if ! command -v flutter >/dev/null 2>&1; then
+    echo "Gradle wrapper JAR is missing. Install Flutter, then run ../build_android.sh once." >&2
+    exit 1
+  fi
+  TEMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TEMP_DIR"' EXIT
+  flutter create --platforms=android --org com.mafix.studio --project-name wrapper_seed "$TEMP_DIR/wrapper_seed" >/dev/null
+  cp "$TEMP_DIR/wrapper_seed/android/gradle/wrapper/gradle-wrapper.jar" "$WRAPPER_JAR"
+  rm -rf "$TEMP_DIR"
+  trap - EXIT
+fi
+
+if [ -n "${JAVA_HOME:-}" ]; then
+  JAVA_CMD="$JAVA_HOME/bin/java"
+else
+  JAVA_CMD="java"
+fi
+exec "$JAVA_CMD" -classpath "$WRAPPER_JAR" org.gradle.wrapper.GradleWrapperMain "$@"

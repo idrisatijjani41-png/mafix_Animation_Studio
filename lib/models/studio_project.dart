@@ -13,7 +13,7 @@ class StudioItem {
     this.motion = 'Idle',
     this.expression = 'Neutral',
     List<StudioKeyframe>? keyframes,
-  }) : keyframes = keyframes ?? []; 
+  }) : keyframes = keyframes ?? [];
 
   final String id;
   final String name;
@@ -105,20 +105,128 @@ class StudioItem {
       );
 }
 
+class StudioScene {
+  StudioScene({required this.id, required this.name, this.durationMs = 10000})
+      : items = <StudioItem>[];
+
+  final String id;
+  String name;
+  int durationMs;
+  List<StudioItem> items;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'durationMs': durationMs,
+        'items': items.map((item) => item.toJson()).toList(),
+      };
+
+  factory StudioScene.fromJson(Map<String, dynamic> json) {
+    final scene = StudioScene(
+      id: json['id'] as String,
+      name: json['name'] as String? ?? 'Scene',
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 10000,
+    );
+    scene.items = (json['items'] as List<dynamic>? ?? [])
+        .map((item) => StudioItem.fromJson(item as Map<String, dynamic>))
+        .toList();
+    return scene;
+  }
+}
+
 class StudioProject {
   StudioProject({required this.id, required this.name, DateTime? updatedAt})
-      : updatedAt = updatedAt ?? DateTime.now();
+      : updatedAt = updatedAt ?? DateTime.now() {
+    final first = StudioScene(id: '${id}_scene_1', name: 'Scene 1');
+    scenes = [first];
+    activeSceneId = first.id;
+  }
 
   final String id;
   String name;
   DateTime updatedAt;
-  List<StudioItem> items = [];
+  List<StudioScene> scenes = [];
+  String activeSceneId = '';
   List<StudioAudioClip> audioClips = [];
+
+  /// Backward-compatible view used by the Phase 1–5 editor code.
+  /// Existing callers continue to work against the currently selected scene.
+  List<StudioItem> get items => activeScene.items;
+  set items(List<StudioItem> value) => activeScene.items = value;
+
+  StudioScene get activeScene {
+    if (scenes.isEmpty) {
+      final fallback = StudioScene(id: '${id}_scene_1', name: 'Scene 1');
+      scenes = [fallback];
+      activeSceneId = fallback.id;
+    }
+    return scenes.firstWhere(
+      (scene) => scene.id == activeSceneId,
+      orElse: () {
+        activeSceneId = scenes.first.id;
+        return scenes.first;
+      },
+    );
+  }
+
+  StudioScene addScene({String? name, int? durationMs}) {
+    final number = scenes.length + 1;
+    final scene = StudioScene(
+      id: '${id}_scene_${DateTime.now().microsecondsSinceEpoch}',
+      name: name ?? 'Scene $number',
+      durationMs: durationMs ?? activeScene.durationMs,
+    );
+    scenes.add(scene);
+    activeSceneId = scene.id;
+    return scene;
+  }
+
+  StudioScene duplicateActiveScene() {
+    final source = activeScene;
+    final copy = StudioScene(
+      id: '${id}_scene_${DateTime.now().microsecondsSinceEpoch}',
+      name: '${source.name} copy',
+      durationMs: source.durationMs,
+    );
+    copy.items = source.items.map((item) => StudioItem.fromJson(item.toJson())).toList();
+    scenes.add(copy);
+    activeSceneId = copy.id;
+    return copy;
+  }
+
+  bool removeActiveScene() {
+    if (scenes.length <= 1) return false;
+    final index = scenes.indexWhere((scene) => scene.id == activeSceneId);
+    if (index < 0) return false;
+    scenes.removeAt(index);
+    activeSceneId = scenes[index.clamp(0, scenes.length - 1).toInt()].id;
+    return true;
+  }
+
+  void selectScene(String sceneId) {
+    if (scenes.any((scene) => scene.id == sceneId)) activeSceneId = sceneId;
+  }
+
+  /// Replaces editable project data while retaining this project's identity.
+  void restoreFrom(StudioProject snapshot) {
+    name = snapshot.name;
+    updatedAt = snapshot.updatedAt;
+    scenes = snapshot.scenes
+        .map((scene) => StudioScene.fromJson(scene.toJson()))
+        .toList();
+    activeSceneId = snapshot.activeSceneId;
+    audioClips = snapshot.audioClips
+        .map((clip) => StudioAudioClip.fromJson(clip.toJson()))
+        .toList();
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'updatedAt': updatedAt.toIso8601String(),
+        'scenes': scenes.map((scene) => scene.toJson()).toList(),
+        'activeSceneId': activeSceneId,
+        // Keep legacy fields so older app builds can still open this project.
         'items': items.map((item) => item.toJson()).toList(),
         'audioClips': audioClips.map((clip) => clip.toJson()).toList(),
       };
@@ -129,9 +237,20 @@ class StudioProject {
       name: json['name'] as String,
       updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? ''),
     );
-    project.items = (json['items'] as List<dynamic>? ?? [])
-        .map((item) => StudioItem.fromJson(item as Map<String, dynamic>))
-        .toList();
+    final savedScenes = json['scenes'] as List<dynamic>?;
+    if (savedScenes != null && savedScenes.isNotEmpty) {
+      project.scenes = savedScenes
+          .map((scene) => StudioScene.fromJson(scene as Map<String, dynamic>))
+          .toList();
+      project.activeSceneId = json['activeSceneId'] as String? ?? project.scenes.first.id;
+      // If activeSceneId is stale, activeScene safely selects the first scene.
+      project.activeScene;
+    } else {
+      // Migrate projects created by Phase 1–5 into a single editable scene.
+      project.items = (json['items'] as List<dynamic>? ?? [])
+          .map((item) => StudioItem.fromJson(item as Map<String, dynamic>))
+          .toList();
+    }
     project.audioClips = (json['audioClips'] as List<dynamic>? ?? [])
         .map((clip) => StudioAudioClip.fromJson(clip as Map<String, dynamic>))
         .toList();
@@ -142,7 +261,6 @@ class StudioProject {
   static StudioProject decode(String value) =>
       StudioProject.fromJson(jsonDecode(value) as Map<String, dynamic>);
 }
-
 
 /// A saved pose/property snapshot at a point on the project timeline.
 class StudioKeyframe {

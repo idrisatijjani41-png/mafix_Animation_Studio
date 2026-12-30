@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A procedural 2D starter rig for MAFIX's built-in characters.
 /// Imported single-layer images are intentionally not auto-rigged.

@@ -62,6 +62,15 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
   final _store = ProjectStore();
   final _picker = ImagePicker();
 
+  // Phase 2/3 editor integration state.
+  final StudioExtensionStore _extensionStore = StudioExtensionStore();
+  final Map<String, VisualEffects> _visualEffects = <String, VisualEffects>{};
+  final TimelineEditingEngine _timelineEngine = const TimelineEditingEngine();
+  final TimelineValidator _timelineValidator = const TimelineValidator();
+  late final ProjectCommandRuntime _commandRuntime;
+  late TimelineDocument _timelineDocument;
+  bool _extensionsLoaded = false;
+
   String _libraryTab = 'Characters';
   String? _selectedId;
 
@@ -1501,7 +1510,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                                 },
                                 child: EffectsRenderer.apply(
                                   effects: _visualEffects[item.id] ?? const VisualEffects(),
-                                  rotationDegrees: pr,
+                                  itemRotationDegrees: pr,
                                   child: Container(
                                     decoration: _selectedId == item.id
                                         ? BoxDecoration(

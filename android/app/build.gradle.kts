@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.mafix.studio"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

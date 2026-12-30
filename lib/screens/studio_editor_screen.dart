@@ -88,7 +88,16 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
   double _playheadMs = 0;
 
-  static const double _timelineDurationMs = 10000;
+  int get _activeSceneDurationMs =>
+      widget.project.activeScene.durationMs.clamp(100, 3600000).toInt();
+
+  double get _timelineDurationMs => _activeSceneDurationMs.toDouble();
+
+  int get _projectDurationMs => widget.project.scenes.fold<int>(
+        0,
+        (total, scene) =>
+            total + scene.durationMs.clamp(100, 3600000).toInt(),
+      ).clamp(100, 86400000).toInt();
 
   late final AnimationController _previewController;
 
@@ -147,7 +156,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
     _previewController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 10000),
+      duration: Duration(milliseconds: _activeSceneDurationMs),
     )..addListener(_onPreviewTick);
 
     _autoSaveTimer = Timer.periodic(
@@ -222,6 +231,8 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         _previewing = false;
       });
     } else {
+      _previewController.duration =
+          Duration(milliseconds: _activeSceneDurationMs);
       setState(() {
         _previewing = true;
       });
@@ -632,6 +643,8 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     }
     await _audioPlayer.stop();
     widget.project.selectScene(sceneId);
+    _previewController.duration =
+        Duration(milliseconds: _activeSceneDurationMs);
     if (!mounted) return;
     setState(() {
       _selectedId = null;
@@ -1626,52 +1639,72 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       frames = await _videoExporter.createFrameDirectory();
 
       const fps = 24;
-      const durationMs = 10000;
-
-      final framesPerScene = (durationMs / 1000 * fps).round();
-      final frameCount = framesPerScene * scenesToExport.length;
+      final framesPerScene = scenesToExport
+          .map((scene) =>
+              (scene.durationMs.clamp(100, 3600000) * fps / 1000)
+                  .round()
+                  .clamp(1, 86400)
+                  .toInt())
+          .toList(growable: false);
+      final frameCount = framesPerScene.fold<int>(
+        0,
+        (total, count) => total + count,
+      );
 
       final pixelRatio = quality / boundary.size.width;
+      var globalFrame = 0;
 
-      for (var i = 0; i < frameCount; i++) {
+      for (var sceneIndex = 0;
+          sceneIndex < scenesToExport.length;
+          sceneIndex++) {
         if (!mounted) return;
-        final sceneIndex = i ~/ framesPerScene;
-        final sceneFrame = i % framesPerScene;
         final scene = scenesToExport[sceneIndex];
+        final sceneFrameCount = framesPerScene[sceneIndex];
         if (widget.project.activeSceneId != scene.id) {
           widget.project.selectScene(scene.id);
         }
-
-        setState(() {
-          _playheadMs = sceneFrame * 1000 / fps;
-        });
-        _previewController.value = sceneFrame / framesPerScene;
-        await WidgetsBinding.instance.endOfFrame;
-
-        final current =
-            _stageCaptureKey.currentContext?.findRenderObject();
-        if (current is! RenderRepaintBoundary) {
-          throw StateError('Canvas capture surface is unavailable.');
-        }
-        final image = await current.toImage(pixelRatio: pixelRatio);
-        ByteData? bytes;
-        try {
-          bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        } finally {
-          image.dispose();
-        }
-        if (bytes == null) {
-          throw StateError('Could not capture animation frame ${i + 1}.');
-        }
-        final frame = File(
-          '${frames.path}/frame_${(i + 1).toString().padLeft(6, '0')}.png',
+        _previewController.duration = Duration(
+          milliseconds: scene.durationMs.clamp(100, 3600000).toInt(),
         );
-        await frame.writeAsBytes(bytes.buffer.asUint8List(), flush: false);
-        if (i % 3 == 0 || i == frameCount - 1) {
-          if (mounted) {
-            setState(() {
-              _exportProgress = ((i + 1) / frameCount) * 0.8;
-            });
+
+        for (var sceneFrame = 0;
+            sceneFrame < sceneFrameCount;
+            sceneFrame++) {
+          if (!mounted) return;
+          setState(() {
+            _playheadMs = sceneFrame * 1000 / fps;
+          });
+          _previewController.value = sceneFrame / sceneFrameCount;
+          await WidgetsBinding.instance.endOfFrame;
+
+          final current =
+              _stageCaptureKey.currentContext?.findRenderObject();
+          if (current is! RenderRepaintBoundary) {
+            throw StateError('Canvas capture surface is unavailable.');
+          }
+          final image = await current.toImage(pixelRatio: pixelRatio);
+          ByteData? bytes;
+          try {
+            bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          } finally {
+            image.dispose();
+          }
+          if (bytes == null) {
+            throw StateError(
+              'Could not capture animation frame ${globalFrame + 1}.',
+            );
+          }
+          final frame = File(
+            '${frames.path}/frame_${(globalFrame + 1).toString().padLeft(6, '0')}.png',
+          );
+          await frame.writeAsBytes(bytes.buffer.asUint8List(), flush: false);
+          globalFrame++;
+          if (globalFrame % 3 == 0 || globalFrame == frameCount) {
+            if (mounted) {
+              setState(() {
+                _exportProgress = (globalFrame / frameCount) * 0.8;
+              });
+            }
           }
         }
       }
@@ -1740,8 +1773,10 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       }
 
       if (mounted) {
+        widget.project.selectScene(oldSceneId);
+        _previewController.duration =
+            Duration(milliseconds: _activeSceneDurationMs);
         setState(() {
-          widget.project.selectScene(oldSceneId);
           _playheadMs = oldPlayhead;
           _exporting = false;
           _exportProgress = 0;
@@ -1993,9 +2028,9 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                   const Text('Offset', style: TextStyle(fontSize: 9)),
                   Expanded(
                     child: Slider(
-                      value: clip.startMs.clamp(0, widget.project.scenes.length * 10000).toDouble(),
+                      value: clip.startMs.clamp(0, _projectDurationMs).toDouble(),
                       min: 0,
-                      max: (widget.project.scenes.length * 10000).toDouble(),
+                      max: _projectDurationMs.toDouble(),
                       onChanged: (value) {
                         _recordUndo();
                         setState(() {
@@ -2107,7 +2142,8 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
               ),
               const Spacer(),
               Text(
-                '${(_playheadMs / 1000).toStringAsFixed(2)}s / 10.00s',
+                '${(_playheadMs / 1000).toStringAsFixed(2)}s / '
+                '${(_timelineDurationMs / 1000).toStringAsFixed(2)}s',
                 style: const TextStyle(
                   fontSize: 10,
                   color: Colors.white60,
@@ -2187,7 +2223,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
             ),
           ),
           const Text(
-            'Tap Play to preview the full 10-second timeline. '
+            'Tap Play to preview the full scene timeline. '
             'Move the playhead, adjust size/rotation or character pose, '
             'then tap + to save a keyframe. '
             'Long-press a diamond to delete it.',

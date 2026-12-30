@@ -32,35 +32,77 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
   @override
   String get activeProjectId => project.id;
 
+  /// Supplies the AI with a read-only, JSON-safe overview of the whole project.
+  ///
+  /// Every scene, item and keyframe is included so the agent can reason about
+  /// the complete animation rather than only the currently selected scene.
+  /// Local audio file paths are intentionally excluded from this context.
   @override
   Map<String, dynamic> get safeProjectContext {
-    final scene = project.activeScene;
-    return <String, dynamic>{
-      'projectId': project.id,
-      'projectName': project.name,
-      'activeSceneId': scene.id,
-      'activeSceneName': scene.name,
-      'sceneCount': project.scenes.length,
-      'sceneDurationMs': scene.durationMs,
-      'objects': scene.items.map((item) => <String, dynamic>{
-        'id': item.id,
-        'name': item.name,
-        'kind': item.kind,
-        'x': item.x,
-        'y': item.y,
-        'scale': item.scale,
-        'rotation': item.rotation,
-        'motion': item.motion,
-        'expression': item.expression,
-      }).toList(growable: false),
-      'audioClips': project.audioClips.map((clip) => <String, dynamic>{
+    final scenes = project.scenes.map((scene) {
+      return <String, dynamic>{
+        'id': scene.id,
+        'name': scene.name,
+        'durationMs': scene.durationMs,
+        'isActive': scene.id == project.activeSceneId,
+        'objects': scene.items.map((item) {
+          return <String, dynamic>{
+            'id': item.id,
+            'name': item.name,
+            'kind': item.kind,
+            'source': item.source,
+            'x': item.x,
+            'y': item.y,
+            'scale': item.scale,
+            'rotation': item.rotation,
+            'motion': item.motion,
+            'expression': item.expression,
+            'keyframes': item.keyframes.map((frame) {
+              return <String, dynamic>{
+                'timeMs': frame.timeMs,
+                'x': frame.x,
+                'y': frame.y,
+                'scale': frame.scale,
+                'rotation': frame.rotation,
+                'motion': frame.motion,
+                'expression': frame.expression,
+              };
+            }).toList(growable: false),
+          };
+        }).toList(growable: false),
+      };
+    }).toList(growable: false);
+
+    final audio = project.audioClips.map((clip) {
+      return <String, dynamic>{
         'id': clip.id,
         'name': clip.name,
         'startMs': clip.startMs,
         'durationMs': clip.durationMs,
         'sourceStartMs': clip.sourceStartMs,
         'volume': clip.volume,
-      }).toList(growable: false),
+        'hasSourceFile': clip.path.isNotEmpty,
+      };
+    }).toList(growable: false);
+
+    return <String, dynamic>{
+      'schemaVersion': '1.0',
+      'projectId': project.id,
+      'projectName': project.name,
+      'activeSceneId': project.activeSceneId,
+      'sceneCount': project.scenes.length,
+      'totalSceneDurationMs':
+          project.scenes.fold<int>(0, (total, scene) => total + scene.durationMs),
+      'scenes': scenes,
+      'audioClips': audio,
+      'selection': selection.selectedIds.toList(growable: false),
+      'capabilities': <String, dynamic>{
+        'supportsScenes': true,
+        'supportsObjects': true,
+        'supportsKeyframes': true,
+        'supportsAudioTimeline': true,
+        'supportsExportCallback': onExport != null,
+      },
     };
   }
 
@@ -132,7 +174,9 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
           scale: _number(p, 'scale', 1),
           rotation: _number(p, 'rotation', 0),
         );
-        if (_findItem(item.id) != null) throw StateError('Object ID already exists.');
+        if (_findItem(item.id) != null) {
+          throw StateError('Object ID already exists.');
+        }
         project.items.add(item);
         selection.selectOnly(item.id);
         _changed();
@@ -171,7 +215,8 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         item.x = _number(p, 'x', item.x).clamp(0, 1).toDouble();
         item.y = _number(p, 'y', item.y).clamp(0, 1).toDouble();
         item.scale = _number(p, 'scale', item.scale).clamp(.1, 5).toDouble();
-        item.rotation = _number(p, 'rotation', item.rotation).clamp(-3600, 3600).toDouble();
+        item.rotation =
+            _number(p, 'rotation', item.rotation).clamp(-3600, 3600).toDouble();
         _changed();
         break;
       case 'object.set_visual':
@@ -182,8 +227,10 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
           flipY: _bool(p, 'flipY', old.flipY),
           opacity: _number(p, 'opacity', old.opacity).clamp(0, 1).toDouble(),
           blur: _number(p, 'blur', old.blur).clamp(0, 100).toDouble(),
-          brightness: _number(p, 'brightness', old.brightness).clamp(0, 2).toDouble(),
-          rotation: _number(p, 'rotation', old.rotation).clamp(-3600, 3600).toDouble(),
+          brightness:
+              _number(p, 'brightness', old.brightness).clamp(0, 2).toDouble(),
+          rotation:
+              _number(p, 'rotation', old.rotation).clamp(-3600, 3600).toDouble(),
           speed: _number(p, 'speed', old.speed).clamp(.1, 4).toDouble(),
           shadow: old.shadow,
           chromaKey: old.chromaKey,
@@ -193,22 +240,28 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         break;
       case 'object.set_layer_order':
         final item = _targetItem(command);
-        if (item.kind == 'background') throw StateError('Background layer order is fixed.');
+        if (item.kind == 'background') {
+          throw StateError('Background layer order is fixed.');
+        }
         final direction = _requiredString(p, 'direction');
         if (!const {'forward', 'backward', 'front', 'back'}.contains(direction)) {
-          throw ArgumentError('direction must be forward, backward, front or back.');
+          throw ArgumentError(
+              'direction must be forward, backward, front or back.');
         }
         final items = project.items;
         final current = items.indexOf(item);
-        final nonBackground = items.where((e) => e.kind != 'background').toList();
+        final nonBackground =
+            items.where((e) => e.kind != 'background').toList();
         final order = nonBackground.indexOf(item);
         if (direction == 'front') {
           items.remove(item);
           items.add(item);
         } else if (direction == 'back') {
           items.remove(item);
-          final firstNonBackground = items.indexWhere((e) => e.kind != 'background');
-          items.insert(firstNonBackground < 0 ? items.length : firstNonBackground, item);
+          final firstNonBackground =
+              items.indexWhere((e) => e.kind != 'background');
+          items.insert(
+              firstNonBackground < 0 ? items.length : firstNonBackground, item);
         } else {
           final next = order + (direction == 'forward' ? 1 : -1);
           if (next >= 0 && next < nonBackground.length) {
@@ -242,7 +295,9 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         final time = _int(p, 'timeMs', -1);
         final before = item.keyframes.length;
         item.keyframes.removeWhere((frame) => frame.timeMs == time);
-        if (item.keyframes.length == before) throw StateError('Keyframe not found.');
+        if (item.keyframes.length == before) {
+          throw StateError('Keyframe not found.');
+        }
         _changed();
         break;
       case 'animation.set_motion':
@@ -256,7 +311,8 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         _changed();
         break;
       case 'animation.set_speed':
-        throw UnsupportedError('Per-object playback speed is not represented by the current project model.');
+        throw UnsupportedError(
+            'Per-object playback speed is not represented by the current project model.');
       case 'audio.add':
         final clip = StudioAudioClip(
           id: _string(p, 'id', _newId('audio')),
@@ -267,8 +323,11 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
           volume: _number(p, 'volume', 1).clamp(0, 1).toDouble(),
           sourceStartMs: _int(p, 'sourceStartMs', 0),
         );
-        if (clip.startMs < 0 || clip.sourceStartMs < 0 || clip.durationMs <= 0) {
-          throw ArgumentError('Audio start/source must be non-negative and duration must be positive.');
+        if (clip.startMs < 0 ||
+            clip.sourceStartMs < 0 ||
+            clip.durationMs <= 0) {
+          throw ArgumentError(
+              'Audio start/source must be non-negative and duration must be positive.');
         }
         if (project.audioClips.any((e) => e.id == clip.id)) {
           throw StateError('Audio clip ID already exists.');
@@ -282,8 +341,11 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         clip.durationMs = _int(p, 'durationMs', clip.durationMs);
         clip.volume = _number(p, 'volume', clip.volume).clamp(0, 1).toDouble();
         clip.sourceStartMs = _int(p, 'sourceStartMs', clip.sourceStartMs);
-        if (clip.startMs < 0 || clip.sourceStartMs < 0 || clip.durationMs <= 0) {
-          throw ArgumentError('Audio start/source must be non-negative and duration must be positive.');
+        if (clip.startMs < 0 ||
+            clip.sourceStartMs < 0 ||
+            clip.durationMs <= 0) {
+          throw ArgumentError(
+              'Audio start/source must be non-negative and duration must be positive.');
         }
         _changed();
         break;
@@ -292,8 +354,11 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         final splitAt = _int(p, 'splitAtMs', -1);
         final leftDuration = splitAt - clip.startMs;
         final rightDuration = clip.startMs + clip.durationMs - splitAt;
-        if (clip.durationMs <= 0 || leftDuration <= 0 || rightDuration <= 0) {
-          throw ArgumentError('Split point must be inside an audio clip with a known duration.');
+        if (clip.durationMs <= 0 ||
+            leftDuration <= 0 ||
+            rightDuration <= 0) {
+          throw ArgumentError(
+              'Split point must be inside an audio clip with a known duration.');
         }
         final rightId = _string(p, 'newId', _newId('audio'));
         if (project.audioClips.any((entry) => entry.id == rightId)) {
@@ -324,13 +389,15 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         break;
       case 'render.export':
         if (onExport == null) {
-          throw UnsupportedError('Export callback has not been connected by the editor.');
+          throw UnsupportedError(
+              'Export callback has not been connected by the editor.');
         }
         await onExport!(Map<String, dynamic>.unmodifiable(p));
         break;
       case 'project.undo':
       case 'project.redo':
-        throw UnsupportedError('Undo/redo is controlled by the editor history, not project data.');
+        throw UnsupportedError(
+            'Undo/redo is controlled by the editor history, not project data.');
       default:
         throw UnsupportedError('Unsupported command: ${command.action}');
     }
@@ -338,7 +405,9 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
 
   @override
   Future<void> commitTransaction() async {
-    if (_transactionSnapshot == null) throw StateError('No active transaction.');
+    if (_transactionSnapshot == null) {
+      throw StateError('No active transaction.');
+    }
     try {
       if (_transactionChanged) await onPersist?.call();
       _clearTransaction();
@@ -370,13 +439,17 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
 
   StudioItem _targetItem(StudioCommand command) {
     final id = command.targetId;
-    if (id == null || id.isEmpty) throw ArgumentError('targetId is required.');
+    if (id == null || id.isEmpty) {
+      throw ArgumentError('targetId is required.');
+    }
     return _findItem(id) ?? (throw StateError('Object not found: $id'));
   }
 
   StudioAudioClip _targetAudio(StudioCommand command) {
     final id = command.targetId;
-    if (id == null || id.isEmpty) throw ArgumentError('targetId is required.');
+    if (id == null || id.isEmpty) {
+      throw ArgumentError('targetId is required.');
+    }
     return project.audioClips.firstWhere(
       (clip) => clip.id == id,
       orElse: () => throw StateError('Audio clip not found: $id'),
@@ -420,7 +493,9 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
   static double _number(Map<String, dynamic> p, String key, double fallback) {
     final value = p[key];
     if (value == null) return fallback;
-    if (value is! num || !value.isFinite) throw ArgumentError('$key must be numeric.');
+    if (value is! num || !value.isFinite) {
+      throw ArgumentError('$key must be numeric.');
+    }
     return value.toDouble();
   }
 

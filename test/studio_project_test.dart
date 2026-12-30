@@ -33,6 +33,7 @@ void main() {
           startMs: 2500,
           durationMs: 5000,
           volume: 0.65,
+          sourceStartMs: 1250,
         ),
       );
 
@@ -46,6 +47,7 @@ void main() {
       expect(restored.audioClips.single.durationMs, 5000);
       expect(restored.audioClips.single.startMs, 2500);
       expect(restored.audioClips.single.volume, closeTo(0.65, 0.0001));
+      expect(restored.audioClips.single.sourceStartMs, 1250);
     });
 
     test('migrates legacy items into the first scene', () {
@@ -119,6 +121,14 @@ void main() {
       expect(restored.items.single.keyframes, isEmpty);
       expect(restored.items.single.motion, 'Idle');
       expect(restored.audioClips, isEmpty);
+    });
+
+    test('loads old audio clip JSON with a zero source trim offset', () {
+      final restored = StudioProject.decode(
+        '{"id":"old-audio","name":"Old audio","audioClips":[{"id":"a","name":"voice","path":"/voice.mp3","durationMs":5000}]}',
+      );
+      expect(restored.audioClips.single.sourceStartMs, 0);
+      expect(restored.audioClips.single.durationMs, 5000);
     });
   });
   group('StudioItem timeline interpolation', () {

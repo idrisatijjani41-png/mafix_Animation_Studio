@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -15,6 +16,15 @@ import '../models/studio_project.dart';
 import '../services/project_store.dart';
 import '../widgets/asset_artwork.dart';
 import '../widgets/character_rig_artwork.dart';
+import '../ai_engine/commands/command.dart';
+import '../ai_engine/extension/extension_bundle.dart';
+import '../ai_engine/extension/timeline_models.dart';
+import '../ai_engine/extension/visual_effects.dart';
+import '../ai_engine/integration/extension_store.dart';
+import '../ai_engine/integration/project_command_runtime.dart';
+import '../ai_engine/render/effects_renderer.dart';
+import '../ai_engine/timeline/timeline_editing_engine.dart';
+import '../ai_engine/timeline/timeline_validator.dart';
 
 class _AssetDef {
   const _AssetDef(this.name, this.kind, this.source);
@@ -62,6 +72,8 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
   Timer? _autoSaveTimer;
   final List<String> _undoHistory = [];
   final List<String> _redoHistory = [];
+  final List<String> _undoEffectHistory = [];
+  final List<String> _redoEffectHistory = [];
   DateTime? _lastUndoCapture;
   bool _showLibrary = true;
   bool _previewing = false;
@@ -111,6 +123,20 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
   void initState() {
     super.initState();
 
+    _commandRuntime = ProjectCommandRuntime(
+      project: widget.project,
+      effects: _visualEffects,
+      onPersist: () async {
+        await _persistProject();
+        await _saveAiExtensions();
+      },
+      onSeek: (timeMs) {
+        if (!mounted) return;
+        setState(() => _playheadMs = timeMs.toDouble());
+      },
+    );
+    _loadAiExtensions();
+
     _previewController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 10000),
@@ -123,17 +149,28 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
     _audioPlayer.positionStream.listen((position) {
       if (!mounted) return;
-
+      final clip = _activeAudio;
+      final relative = clip == null
+          ? position.inMilliseconds
+          : position.inMilliseconds - clip.sourceStartMs;
+      if (clip != null && clip.durationMs > 0 &&
+          relative >= clip.durationMs && _audioPlayer.playing) {
+        _audioPlayer.pause();
+        _audioPlayer.seek(Duration(milliseconds: clip.sourceStartMs + clip.durationMs));
+      }
       setState(() {
-        _audioPositionMs = position.inMilliseconds;
+        _audioPositionMs = relative.clamp(0, clip?.durationMs ?? 86400000).toInt();
       });
     });
 
     _audioPlayer.durationStream.listen((duration) {
       if (!mounted || duration == null) return;
 
+      final clip = _activeAudio;
       setState(() {
-        _audioDurationMs = duration.inMilliseconds;
+        _audioDurationMs = clip != null && clip.durationMs > 0
+            ? clip.durationMs
+            : duration.inMilliseconds;
       });
     });
 
@@ -196,6 +233,267 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     }
   }
 
+  TimelineDocument _timelineFromProject() {
+    const trackId = 'mafix_audio_track';
+    return TimelineDocument(
+      tracks: const <TimelineTrack>[
+        TimelineTrack(id: trackId, name: 'Audio', kind: TimelineTrackKind.audio),
+      ],
+      clips: widget.project.audioClips.map((clip) => TimelineClip(
+        id: clip.id,
+        trackId: trackId,
+        assetId: clip.path,
+        startMs: clip.startMs,
+        durationMs: clip.durationMs > 0 ? clip.durationMs : 1,
+        sourceStartMs: clip.sourceStartMs,
+        volume: clip.volume,
+      )).toList(growable: false),
+    );
+  }
+
+  Future<void> _loadAiExtensions() async {
+    try {
+      final bundle = await _extensionStore.load(widget.project.id);
+      if (!mounted) return;
+      _visualEffects
+        ..clear()
+        ..addAll(bundle?.effects ?? const <String, VisualEffects>{});
+      _timelineDocument = _timelineFromProject();
+      setState(() => _extensionsLoaded = true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _extensionsLoaded = true);
+        _message('AI extension data could not be loaded: $error');
+      }
+    }
+  }
+
+  Future<void> _saveAiExtensions() async {
+    final previous = await _extensionStore.load(widget.project.id);
+    await _extensionStore.save(
+      widget.project.id,
+      StudioExtensionBundle(
+        effects: _visualEffects,
+        selections: previous?.selections,
+        timeline: _timelineFromProject(),
+      ),
+    );
+  }
+
+  Future<void> _runEditorCommand(StudioCommand command) async {
+    _recordUndo(force: true);
+    try {
+      await _commandRuntime.beginTransaction('Editor action: ${command.action}');
+      await _commandRuntime.execute(command);
+      await _commandRuntime.commitTransaction();
+      if (mounted) setState(() {});
+    } catch (error) {
+      await _commandRuntime.rollbackTransaction();
+      if (mounted) {
+        setState(() {});
+        _message('Action failed: $error');
+      }
+    }
+  }
+
+  Future<void> _editSelectedEffects() async {
+    final item = _selected;
+    if (item == null) {
+      _message('Select an object first.');
+      return;
+    }
+    final current = _visualEffects[item.id] ?? const VisualEffects();
+    var flipX = current.flipX;
+    var flipY = current.flipY;
+    var opacity = current.opacity;
+    var blur = current.blur;
+    var brightness = current.brightness;
+    var rotation = current.rotation;
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Effects · ${item.name}'),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SwitchListTile(title: const Text('Flip horizontally'), value: flipX,
+                    onChanged: (v) => setDialogState(() => flipX = v)),
+                  SwitchListTile(title: const Text('Flip vertically'), value: flipY,
+                    onChanged: (v) => setDialogState(() => flipY = v)),
+                  _effectSlider('Opacity', opacity, 0, 1,
+                    (v) => setDialogState(() => opacity = v)),
+                  _effectSlider('Blur', blur, 0, 20,
+                    (v) => setDialogState(() => blur = v)),
+                  _effectSlider('Brightness', brightness, 0, 2,
+                    (v) => setDialogState(() => brightness = v)),
+                  _effectSlider('Effect rotation', rotation, -180, 180,
+                    (v) => setDialogState(() => rotation = v)),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => setDialogState(() {
+              flipX = false; flipY = false; opacity = 1; blur = 0; brightness = 1; rotation = 0;
+            }), child: const Text('Reset')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Apply')),
+          ],
+        ),
+      ),
+    );
+    if (apply != true || !mounted) return;
+    await _runEditorCommand(StudioCommand(
+      action: 'object.set_visual',
+      targetId: item.id,
+      params: <String, dynamic>{
+        'flipX': flipX, 'flipY': flipY, 'opacity': opacity,
+        'blur': blur, 'brightness': brightness, 'rotation': rotation,
+      },
+    ));
+  }
+
+  Widget _effectSlider(String label, double value, double min, double max,
+      ValueChanged<double> onChanged) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [Expanded(child: Text(label)), Text(value.toStringAsFixed(2))]),
+        Slider(value: value.clamp(min, max).toDouble(), min: min, max: max, onChanged: onChanged),
+      ],
+    );
+  }
+
+  TimelineDocument _currentAudioTimeline() => _timelineFromProject();
+
+  Future<void> _applyAudioTimeline(TimelineDocument document) async {
+    final validation = _timelineValidator.validate(document, maximumDurationMs: 3600000);
+    if (!validation.isValid) {
+      _message('Timeline error: ${validation.errors.first.message}');
+      return;
+    }
+    _recordUndo(force: true);
+    final oldById = {for (final clip in widget.project.audioClips) clip.id: clip};
+    final updated = <StudioAudioClip>[];
+    for (final clip in document.clips) {
+      final old = oldById[clip.id];
+      updated.add(StudioAudioClip(
+        id: clip.id,
+        name: old?.name ?? 'Audio split',
+        path: clip.assetId,
+        startMs: clip.startMs,
+        durationMs: clip.durationMs,
+        volume: clip.volume,
+        sourceStartMs: clip.sourceStartMs,
+      ));
+    }
+    setState(() {
+      widget.project.audioClips
+        ..clear()
+        ..addAll(updated);
+      _timelineDocument = document;
+    });
+    await _persistProject();
+    await _saveAiExtensions();
+    if (_activeAudioId != null) {
+      final active = _activeAudio;
+      if (active != null) await _loadAudio(active);
+    }
+  }
+
+  Future<void> _editAudioTimelineClip(StudioAudioClip clip) async {
+    final start = TextEditingController(text: '${clip.startMs}');
+    final source = TextEditingController(text: '${clip.sourceStartMs}');
+    final duration = TextEditingController(text: '${clip.durationMs}');
+    var volume = clip.volume;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('Edit audio · ${clip.name}'),
+          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: start, keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Timeline start (ms)')),
+            TextField(controller: source, keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Source start / trim (ms)')),
+            TextField(controller: duration, keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Duration (ms)')),
+            _effectSlider('Volume', volume, 0, 1, (v) => setDialogState(() => volume = v)),
+          ])),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (result == true && mounted) {
+      final startMs = int.tryParse(start.text);
+      final sourceMs = int.tryParse(source.text);
+      final durationMs = int.tryParse(duration.text);
+      if (startMs == null || sourceMs == null || durationMs == null ||
+          startMs < 0 || sourceMs < 0 || durationMs <= 0) {
+        _message('Enter valid non-negative start/source and positive duration values.');
+      } else {
+        try {
+          var timeline = _timelineEngine.trimClip(
+            _currentAudioTimeline(), clipId: clip.id,
+            startMs: startMs, sourceStartMs: sourceMs, durationMs: durationMs,
+          );
+          timeline = _timelineEngine.setAudioVolume(timeline, clipId: clip.id, volume: volume);
+          await _applyAudioTimeline(timeline);
+        } catch (error) {
+          _message('Audio edit failed: $error');
+        }
+      }
+    }
+    start.dispose(); source.dispose(); duration.dispose();
+  }
+
+  Future<void> _splitAudioAtPlayhead(StudioAudioClip clip) async {
+    try {
+      final rightId = 'audio_${DateTime.now().microsecondsSinceEpoch}';
+      final split = _timelineEngine.splitClip(
+        _currentAudioTimeline(), clipId: clip.id,
+        splitAtMs: _playheadMs.round(), rightClipId: rightId,
+      );
+      await _applyAudioTimeline(split);
+      _message('Audio clip split at ${_playheadMs.round()} ms.');
+    } catch (error) {
+      _message('Cannot split here: $error');
+    }
+  }
+
+  Widget _audioTimelinePanel() {
+    if (widget.project.audioClips.isEmpty) return const SizedBox.shrink();
+    return Container(
+      color: const Color(0xFF111820),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('AUDIO TIMELINE · MOVE / TRIM / SPLIT / VOLUME',
+          style: TextStyle(fontSize: 9, color: Colors.white70, fontWeight: FontWeight.bold)),
+        for (final clip in widget.project.audioClips)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Row(children: [
+              Expanded(child: Text('${clip.name}  ${clip.startMs}ms · ${clip.durationMs}ms',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10))),
+              IconButton(tooltip: 'Move / trim / volume', visualDensity: VisualDensity.compact,
+                onPressed: _exporting ? null : () => _editAudioTimelineClip(clip),
+                icon: const Icon(Icons.tune, size: 17)),
+              IconButton(tooltip: 'Split at playhead', visualDensity: VisualDensity.compact,
+                onPressed: _exporting ? null : () => _splitAudioAtPlayhead(clip),
+                icon: const Icon(Icons.content_cut, size: 17)),
+            ]),
+          ),
+      ]),
+    );
+  }
+
   Future<void> _setCharacterMotion(String? value) async {
     final item = _selected;
 
@@ -230,6 +528,22 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     return null;
   }
 
+  String _encodeEffects() => jsonEncode(_visualEffects.map((id, effect) => MapEntry(id, effect.toJson())));
+
+  void _restoreEffects(String encoded) {
+    final raw = jsonDecode(encoded);
+    _visualEffects.clear();
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        if (entry.key is String && entry.value is Map) {
+          _visualEffects[entry.key as String] = VisualEffects.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+        }
+      }
+    }
+  }
+
   void _recordUndo({bool force = false}) {
     _editRevision++;
     final now = DateTime.now();
@@ -239,15 +553,20 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       return;
     }
     _undoHistory.add(widget.project.encode());
+    _undoEffectHistory.add(_encodeEffects());
     if (_undoHistory.length > 30) _undoHistory.removeAt(0);
+    if (_undoEffectHistory.length > 30) _undoEffectHistory.removeAt(0);
     _redoHistory.clear();
+    _redoEffectHistory.clear();
     _lastUndoCapture = now;
   }
 
   Future<void> _undo() async {
     if (_undoHistory.isEmpty || _exporting) return;
     _redoHistory.add(widget.project.encode());
+    _redoEffectHistory.add(_encodeEffects());
     final snapshot = StudioProject.decode(_undoHistory.removeLast());
+    if (_undoEffectHistory.isNotEmpty) _restoreEffects(_undoEffectHistory.removeLast());
     setState(() {
       widget.project.restoreFrom(snapshot);
       _selectedId = null;
@@ -257,12 +576,16 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     });
     await _audioPlayer.stop();
     await _persistProject();
+    await _saveAiExtensions();
   }
 
   Future<void> _redo() async {
     if (_redoHistory.isEmpty || _exporting) return;
     _undoHistory.add(widget.project.encode());
+    _undoEffectHistory.add(_encodeEffects());
+    final effectSnapshot = _redoEffectHistory.isNotEmpty ? _redoEffectHistory.removeLast() : null;
     final snapshot = StudioProject.decode(_redoHistory.removeLast());
+    if (effectSnapshot != null) _restoreEffects(effectSnapshot);
     setState(() {
       widget.project.restoreFrom(snapshot);
       _selectedId = null;
@@ -272,6 +595,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     });
     await _audioPlayer.stop();
     await _persistProject();
+    await _saveAiExtensions();
   }
 
   void _moveSelectedLayer(int direction) {
@@ -590,7 +914,8 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
   }
 
   Future<void> _removeSelected() async {
-    if (_selectedId == null) return;
+    final removedId = _selectedId;
+    if (removedId == null) return;
     _recordUndo(force: true);
 
     setState(() {
@@ -601,7 +926,9 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       _selectedId = null;
     });
 
+    _visualEffects.remove(removedId);
     await _persistProject();
+    await _saveAiExtensions();
   }
 
   StudioKeyframe? _poseAt(StudioItem item, int time) {
@@ -841,6 +1168,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
           ),
           _bottomPanel(selected),
           _audioPanel(),
+          _audioTimelinePanel(),
           _timelinePanel(selected),
         ],
       ),
@@ -1069,7 +1397,10 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                         fit: StackFit.expand,
                         children: [
                           if (bg != null)
-                            AssetArtwork(source: bg.source)
+                            EffectsRenderer.apply(
+                              child: AssetArtwork(source: bg.source),
+                              effects: _visualEffects[bg.id] ?? const VisualEffects(),
+                            )
                           else
                             const _BlankStage(),
                           if (bg == null)
@@ -1168,8 +1499,9 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                                     _selectedId = item.id;
                                   });
                                 },
-                                child: Transform.rotate(
-                                  angle: pr * 3.14159 / 180,
+                                child: EffectsRenderer.apply(
+                                  effects: _visualEffects[item.id] ?? const VisualEffects(),
+                                  rotationDegrees: pr,
                                   child: Container(
                                     decoration: _selectedId == item.id
                                         ? BoxDecoration(
@@ -1358,6 +1690,8 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         audioPaths: audioTracks.map((clip) => clip.path).toList(),
         audioStartOffsetsMs: audioTracks.map((clip) => clip.startMs).toList(),
         audioVolumes: audioTracks.map((clip) => clip.volume).toList(),
+        audioSourceOffsetsMs: audioTracks.map((clip) => clip.sourceStartMs).toList(),
+        audioDurationsMs: audioTracks.map((clip) => clip.durationMs).toList(),
       );
 
       if (mounted) {
@@ -1456,6 +1790,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
       await _loadAudio(clip);
       await _persistProject();
+      await _saveAiExtensions();
     } catch (error) {
       if (mounted) {
         _message('Could not import audio: $error');
@@ -1473,20 +1808,26 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         clip.volume.clamp(0.0, 1.0).toDouble(),
       );
 
-      final duration =
+      final sourceDuration =
           _audioPlayer.duration?.inMilliseconds ?? clip.durationMs;
-
-      clip.durationMs = duration;
+      final availableDuration = (sourceDuration - clip.sourceStartMs).clamp(1, 86400000).toInt();
+      if (clip.durationMs <= 0) {
+        clip.durationMs = availableDuration;
+      } else {
+        clip.durationMs = clip.durationMs.clamp(1, availableDuration).toInt();
+      }
+      await _audioPlayer.seek(Duration(milliseconds: clip.sourceStartMs));
 
       if (mounted) {
         setState(() {
           _activeAudioId = clip.id;
-          _audioDurationMs = duration;
+          _audioDurationMs = clip.durationMs;
           _audioPositionMs = 0;
         });
       }
 
       await _persistProject();
+      await _saveAiExtensions();
     } catch (e) {
       if (mounted) {
         _message('Could not open audio: $e');
@@ -1548,6 +1889,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     });
 
     await _persistProject();
+    await _saveAiExtensions();
   }
 
   Future<void> _updateAudioClip(
@@ -1558,6 +1900,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       await _audioPlayer.setVolume(volume.clamp(0.0, 1.0).toDouble());
     }
     await _persistProject();
+    await _saveAiExtensions();
   }
 
   Widget _audioPanel() {
@@ -1653,7 +1996,10 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                           clip.startMs = value.round();
                         });
                       },
-                      onChangeEnd: (_) => _persistProject(),
+                      onChangeEnd: (_) async {
+                        await _persistProject();
+                        await _saveAiExtensions();
+                      },
                     ),
                   ),
                   const Text('Vol', style: TextStyle(fontSize: 9)),
@@ -1706,9 +2052,10 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                             : 1)
                         .toDouble(),
                     onChanged: (v) {
-                      _audioPlayer.seek(
-                        Duration(milliseconds: v.round()),
-                      );
+                      final clip = _activeAudio;
+                      _audioPlayer.seek(Duration(
+                        milliseconds: (clip?.sourceStartMs ?? 0) + v.round(),
+                      ));
                     },
                   ),
                 ),
@@ -1875,6 +2222,13 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                   color: Colors.white54,
                 ),
               ),
+              if (selected != null)
+                IconButton(
+                  tooltip: 'Visual effects',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _extensionsLoaded ? _editSelectedEffects : null,
+                  icon: const Icon(Icons.auto_awesome, size: 18),
+                ),
               if (selected != null && selected.kind != 'background') ...[
                 IconButton(
                   tooltip: 'Move layer backward',

@@ -278,16 +278,18 @@ class StudioKeyframe {
 
 /// Audio file placed on the project timeline. Paths point to app-private copies.
 class StudioAudioClip {
-  StudioAudioClip({required this.id, required this.name, required this.path, this.startMs = 0, this.durationMs = 0, this.volume = 1.0});
+  StudioAudioClip({required this.id, required this.name, required this.path, this.startMs = 0, this.durationMs = 0, this.volume = 1.0, this.sourceStartMs = 0});
   final String id;
   final String name;
   final String path;
   int startMs;
   int durationMs;
   double volume;
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'path': path, 'startMs': startMs, 'durationMs': durationMs, 'volume': volume};
+  int sourceStartMs;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'path': path, 'startMs': startMs, 'durationMs': durationMs, 'volume': volume, 'sourceStartMs': sourceStartMs};
   factory StudioAudioClip.fromJson(Map<String, dynamic> j) => StudioAudioClip(
     id: j['id'] as String, name: j['name'] as String, path: j['path'] as String,
     startMs: (j['startMs'] as num?)?.toInt() ?? 0, durationMs: (j['durationMs'] as num?)?.toInt() ?? 0,
-    volume: (j['volume'] as num?)?.toDouble() ?? 1.0);
+    volume: (j['volume'] as num?)?.toDouble() ?? 1.0,
+    sourceStartMs: (j['sourceStartMs'] as num?)?.toInt() ?? 0);
 }

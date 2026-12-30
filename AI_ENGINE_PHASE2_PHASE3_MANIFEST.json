@@ -1,0 +1,55 @@
+{
+  "project": "MAFIX Animation Studio",
+  "package": "mafix_animation_studio",
+  "phase": "2+3",
+  "status": "integrated_into_flutter_editor_source",
+  "github_modified": false,
+  "flutter_analyze_run": false,
+  "flutter_test_run": false,
+  "android_build_run": false,
+  "phase2_source_archive": "MAFIX_AI_Animation_Foundation_Phase2_Combined.zip",
+  "phase3_added_or_updated": [
+    "lib/ai_engine/render/effects_renderer.dart",
+    "lib/ai_engine/timeline/timeline_editing_engine.dart",
+    "lib/ai_engine/timeline/timeline_validator.dart",
+    "lib/ai_engine/timeline/timeline_extension_service.dart",
+    "lib/ai_engine/PHASE3_README_HAUSA.md"
+  ],
+  "phase2_files_updated": [
+    "lib/ai_engine/extension/visual_effects.dart",
+    "lib/ai_engine/integration/project_command_runtime.dart",
+    "lib/ai_engine/commands/validator.dart",
+    "lib/ai_engine/integration/command_preview.dart"
+  ],
+  "notes": [
+    "Contains all original Phase 2 files plus Phase 3 files and compatible updates.",
+    "VisualEffects.rotation defaults to 0, preserving compatibility with old JSON.",
+    "Timeline metadata persists through the existing sidecar extension store.",
+    "EffectsRenderer is a preview widget compositor; export integration remains a separate editor/export task.",
+    "No GitHub repository files were modified.",
+    "Flutter/Dart SDK was unavailable; no analyzer, test or Android build claim is made."
+  ],
+  "editor_integrations": [
+    "Per-object visual effects are rendered in the stage and therefore included in captured export frames.",
+    "Visual effects persist in the backward-compatible per-project AI extension sidecar.",
+    "Audio timeline move/trim/split/volume edits map to the existing StudioAudioClip project model.",
+    "MP4 export applies audio source in-point, timeline delay, duration and volume before mixing.",
+    "Existing keyframe editor and StudioProject models remain in place."
+  ],
+  "verification": {
+    "relative_dart_imports": "passed",
+    "dart_delimiter_scan": "passed",
+    "pubspec_yaml": "passed",
+    "android_xml": "passed",
+    "build_script_shell_syntax": "passed",
+    "flutter_analyze": "not_run_flutter_sdk_unavailable",
+    "flutter_test": "not_run_flutter_sdk_unavailable",
+    "android_release_build": "not_run_flutter_sdk_unavailable",
+    "device_test": "not_run"
+  },
+  "limitations": [
+    "StudioAiProvider remains an interface; natural-language AI generation needs an explicitly configured free provider endpoint.",
+    "Chroma-key and rim-light metadata are not currently rendered by the widget compositor.",
+    "Per-clip audio speed changes are not currently rendered."
+  ]
+}

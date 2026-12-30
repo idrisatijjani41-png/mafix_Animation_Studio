@@ -1,0 +1,36 @@
+{
+  "project": "MAFIX Animation Studio",
+  "package": "mafix_animation_studio",
+  "phase": 2,
+  "status": "integrated_into_flutter_editor_source",
+  "github_modified": false,
+  "flutter_analyze_run": false,
+  "android_build_run": false,
+  "files": [
+    "MANIFEST.json",
+    "lib/ai_engine/README_HAUSA.md",
+    "lib/ai_engine/agent/agent.dart",
+    "lib/ai_engine/agent/provider.dart",
+    "lib/ai_engine/commands/catalog.dart",
+    "lib/ai_engine/commands/command.dart",
+    "lib/ai_engine/commands/runtime.dart",
+    "lib/ai_engine/commands/validator.dart",
+    "lib/ai_engine/extension/extension_bundle.dart",
+    "lib/ai_engine/extension/selection_state.dart",
+    "lib/ai_engine/extension/timeline_models.dart",
+    "lib/ai_engine/extension/visual_effects.dart",
+    "lib/ai_engine/integration/README_HAUSA_PHASE2.md",
+    "lib/ai_engine/integration/command_preview.dart",
+    "lib/ai_engine/integration/extension_store.dart",
+    "lib/ai_engine/integration/project_command_runtime.dart"
+  ],
+  "notes": [
+    "Consolidated Phase 1 and Phase 2 AI foundation files.",
+    "No existing application files were modified.",
+    "Runtime requires editor callbacks and has not been integrated.",
+    "Visual effects are metadata only until a renderer is connected.",
+    "Flutter analysis and Android build were not run."
+  ],
+  "source_archive_status": "foundation_only_not_integrated",
+  "integration_note": "Original Phase 2 foundation files are retained; see AI_ENGINE_INTEGRATION_STATUS.md for actual editor integration and verification boundaries."
+}

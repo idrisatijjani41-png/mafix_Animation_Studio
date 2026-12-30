@@ -1,4 +1,6 @@
 class SelectionState {
+  SelectionState();
+
   final Set<String> _ids = {};
   Set<String> get selectedIds => Set.unmodifiable(_ids);
   bool contains(String id) => _ids.contains(id);

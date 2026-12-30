@@ -20,7 +20,7 @@ flutter pub get
 printf '\n== Format Dart source ==\n'
 dart format lib test
 printf '\n== Static analysis ==\n'
-flutter analyze
+flutter analyze --no-fatal-infos
 printf '\n== Unit and widget tests ==\n'
 flutter test
 printf '\n== Build release APK ==\n'

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -55,6 +56,13 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
   String? _selectedId;
 
   bool _saving = false;
+  Future<void>? _saveFuture;
+  int _editRevision = 0;
+  int _savedRevision = 0;
+  Timer? _autoSaveTimer;
+  final List<String> _undoHistory = [];
+  final List<String> _redoHistory = [];
+  DateTime? _lastUndoCapture;
   bool _showLibrary = true;
   bool _previewing = false;
 
@@ -108,6 +116,11 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       duration: const Duration(milliseconds: 10000),
     )..addListener(_onPreviewTick);
 
+    _autoSaveTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _autoSave(),
+    );
+
     _audioPlayer.positionStream.listen((position) {
       if (!mounted) return;
 
@@ -135,6 +148,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
   @override
   void dispose() {
+    _autoSaveTimer?.cancel();
     _previewController.removeListener(_onPreviewTick);
     _previewController.removeStatusListener(_handlePreviewStatus);
     _previewController.dispose();
@@ -191,7 +205,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       _writePose(item, motion: value);
     });
 
-    await _store.save(widget.project);
+    await _persistProject();
   }
 
   Future<void> _setCharacterExpression(String? value) async {
@@ -203,7 +217,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       _writePose(item, expression: value);
     });
 
-    await _store.save(widget.project);
+    await _persistProject();
   }
 
   StudioItem? get _selected {
@@ -216,6 +230,236 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     return null;
   }
 
+  void _recordUndo({bool force = false}) {
+    _editRevision++;
+    final now = DateTime.now();
+    final previous = _lastUndoCapture;
+    if (!force && previous != null &&
+        now.difference(previous) < const Duration(milliseconds: 350)) {
+      return;
+    }
+    _undoHistory.add(widget.project.encode());
+    if (_undoHistory.length > 30) _undoHistory.removeAt(0);
+    _redoHistory.clear();
+    _lastUndoCapture = now;
+  }
+
+  Future<void> _undo() async {
+    if (_undoHistory.isEmpty || _exporting) return;
+    _redoHistory.add(widget.project.encode());
+    final snapshot = StudioProject.decode(_undoHistory.removeLast());
+    setState(() {
+      widget.project.restoreFrom(snapshot);
+      _selectedId = null;
+      _playheadMs = 0;
+      _activeAudioId = null;
+      _audioPlaying = false;
+    });
+    await _audioPlayer.stop();
+    await _persistProject();
+  }
+
+  Future<void> _redo() async {
+    if (_redoHistory.isEmpty || _exporting) return;
+    _undoHistory.add(widget.project.encode());
+    final snapshot = StudioProject.decode(_redoHistory.removeLast());
+    setState(() {
+      widget.project.restoreFrom(snapshot);
+      _selectedId = null;
+      _playheadMs = 0;
+      _activeAudioId = null;
+      _audioPlaying = false;
+    });
+    await _audioPlayer.stop();
+    await _persistProject();
+  }
+
+  void _moveSelectedLayer(int direction) {
+    final item = _selected;
+    if (item == null || item.kind == 'background') return;
+    final foreground = widget.project.items
+        .where((entry) => entry.kind != 'background')
+        .toList();
+    final index = foreground.indexWhere((entry) => entry.id == item.id);
+    final nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= foreground.length) return;
+    final other = foreground[nextIndex];
+    _recordUndo(force: true);
+    setState(() {
+      final items = widget.project.items;
+      final itemIndex = items.indexOf(item);
+      final otherIndex = items.indexOf(other);
+      items[itemIndex] = other;
+      items[otherIndex] = item;
+    });
+    _persistProject();
+  }
+
+  Future<void> _switchScene(String? sceneId) async {
+    if (sceneId == null || sceneId == widget.project.activeSceneId) return;
+    if (_previewing) {
+      _previewController.stop();
+    }
+    await _audioPlayer.stop();
+    widget.project.selectScene(sceneId);
+    if (!mounted) return;
+    setState(() {
+      _selectedId = null;
+      _playheadMs = 0;
+      _previewing = false;
+      _activeAudioId = null;
+    });
+    await _save();
+  }
+
+  Future<void> _addScene() async {
+    _recordUndo(force: true);
+    final scene = widget.project.addScene();
+    if (!mounted) return;
+    setState(() {
+      _selectedId = null;
+      _playheadMs = 0;
+      _previewing = false;
+    });
+    await _save();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${scene.name} an ƙara')),
+    );
+  }
+
+  Future<void> _duplicateScene() async {
+    _recordUndo(force: true);
+    final scene = widget.project.duplicateActiveScene();
+    if (!mounted) return;
+    setState(() {
+      _selectedId = null;
+      _playheadMs = 0;
+      _previewing = false;
+    });
+    await _save();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${scene.name} an kwafa')),
+    );
+  }
+
+  Future<void> _deleteScene() async {
+    if (widget.project.scenes.length <= 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Dole ne a bar aƙalla scene guda ɗaya.')),
+      );
+      return;
+    }
+    final sceneName = widget.project.activeScene.name;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete scene?'),
+        content: Text('Kana son goge "$sceneName" da duk abubuwan da ke cikinsa?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    _recordUndo(force: true);
+    widget.project.removeActiveScene();
+    setState(() {
+      _selectedId = null;
+      _playheadMs = 0;
+      _previewing = false;
+    });
+    await _save();
+  }
+
+  Widget _sceneBar() {
+    return Container(
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      color: const Color(0xFF171C24),
+      child: Row(
+        children: [
+          const Icon(Icons.movie_filter_outlined, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButton<String>(
+              value: widget.project.activeSceneId,
+              isExpanded: true,
+              underline: const SizedBox.shrink(),
+              items: widget.project.scenes.map((scene) => DropdownMenuItem(
+                value: scene.id,
+                child: Text(
+                  '${scene.name}  ·  ${scene.items.length} items',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              )).toList(),
+              onChanged: _switchScene,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Add scene',
+            visualDensity: VisualDensity.compact,
+            onPressed: _exporting ? null : _addScene,
+            icon: const Icon(Icons.add_box_outlined, size: 20),
+          ),
+          IconButton(
+            tooltip: 'Duplicate scene',
+            visualDensity: VisualDensity.compact,
+            onPressed: _exporting ? null : _duplicateScene,
+            icon: const Icon(Icons.content_copy, size: 18),
+          ),
+          IconButton(
+            tooltip: 'Delete scene',
+            visualDensity: VisualDensity.compact,
+            onPressed: _exporting || widget.project.scenes.length <= 1
+                ? null
+                : _deleteScene,
+            icon: const Icon(Icons.delete_outline, size: 19),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _persistProject() async {
+    while (true) {
+      final inFlight = _saveFuture;
+      if (inFlight != null) {
+        await inFlight;
+        continue;
+      }
+
+      final revisionBeingSaved = _editRevision;
+      final operation = _store.save(widget.project);
+      _saveFuture = operation;
+      try {
+        await operation;
+        _savedRevision = revisionBeingSaved;
+      } finally {
+        if (identical(_saveFuture, operation)) _saveFuture = null;
+      }
+
+      if (_savedRevision == _editRevision) return;
+    }
+  }
+
+  Future<void> _autoSave() async {
+    if (!mounted || _exporting || _savedRevision == _editRevision) return;
+    try {
+      await _persistProject();
+    } catch (error) {
+      if (mounted) _message('Autosave failed: $error');
+    }
+  }
+
   Future<void> _save() async {
     if (!mounted) return;
 
@@ -224,7 +468,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     });
 
     try {
-      await _store.save(widget.project);
+      await _persistProject();
 
       if (!mounted) return;
 
@@ -257,6 +501,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       scale: asset.kind == 'background' ? 1 : .75,
     );
 
+    _recordUndo(force: true);
     setState(() {
       if (asset.kind == 'background') {
         widget.project.items.removeWhere(
@@ -271,7 +516,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       _selectedId = item.id;
     });
 
-    await _store.save(widget.project);
+    await _persistProject();
   }
 
   Future<void> _importImage() async {
@@ -321,6 +566,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         y: kind == 'background' ? .5 : .65,
       );
 
+      _recordUndo(force: true);
       setState(() {
         if (kind == 'background') {
           widget.project.items.removeWhere(
@@ -335,7 +581,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         _selectedId = item.id;
       });
 
-      await _store.save(widget.project);
+      await _persistProject();
     } catch (error) {
       if (mounted) {
         _message('Could not import image: $error');
@@ -345,6 +591,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
   Future<void> _removeSelected() async {
     if (_selectedId == null) return;
+    _recordUndo(force: true);
 
     setState(() {
       widget.project.items.removeWhere(
@@ -354,7 +601,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       _selectedId = null;
     });
 
-    await _store.save(widget.project);
+    await _persistProject();
   }
 
   StudioKeyframe? _poseAt(StudioItem item, int time) {
@@ -383,6 +630,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     String? motion,
     String? expression,
   }) {
+    _recordUndo();
     final current = _currentPose(item);
 
     final next = StudioKeyframe(
@@ -418,6 +666,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     }
 
     final pose = _currentPose(item);
+    _recordUndo(force: true);
 
     final frame = StudioKeyframe(
       timeMs: _playheadMs.round(),
@@ -431,7 +680,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
     item.putKeyframe(frame);
 
-    await _store.save(widget.project);
+    await _persistProject();
 
     if (!mounted) return;
 
@@ -468,6 +717,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     );
 
     if (confirmed != true || !mounted) return;
+    _recordUndo(force: true);
 
     setState(() {
       item.keyframes.removeWhere(
@@ -475,7 +725,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       );
     });
 
-    await _store.save(widget.project);
+    await _persistProject();
   }
 
   void _seekTimeline(double value) {
@@ -540,6 +790,16 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         ),
         actions: [
           IconButton(
+            tooltip: 'Undo',
+            onPressed: _undoHistory.isEmpty || _exporting ? null : _undo,
+            icon: const Icon(Icons.undo),
+          ),
+          IconButton(
+            tooltip: 'Redo',
+            onPressed: _redoHistory.isEmpty || _exporting ? null : _redo,
+            icon: const Icon(Icons.redo),
+          ),
+          IconButton(
             tooltip: 'Export MP4',
             onPressed: _exporting ? null : _showExportOptions,
             icon: const Icon(Icons.movie_creation_outlined),
@@ -561,6 +821,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       ),
       body: Column(
         children: [
+          _sceneBar(),
           _topTools(),
           if (_exporting)
             LinearProgressIndicator(value: _exportProgress),
@@ -951,7 +1212,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Portrait 9:16 · 24 FPS · First audio track if available',
+                'Portrait 9:16 · 24 FPS · ${widget.project.scenes.length} scenes · all audio tracks mixed',
               ),
               const SizedBox(height: 12),
               RadioGroup<int>(
@@ -1018,6 +1279,8 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     _previewController.stop();
 
     final oldPlayhead = _playheadMs;
+    final oldSceneId = widget.project.activeSceneId;
+    final scenesToExport = List<StudioScene>.from(widget.project.scenes);
 
     Directory? frames;
 
@@ -1027,65 +1290,49 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       const fps = 24;
       const durationMs = 10000;
 
-      final frameCount = (durationMs / 1000 * fps).round();
+      final framesPerScene = (durationMs / 1000 * fps).round();
+      final frameCount = framesPerScene * scenesToExport.length;
 
       final pixelRatio = quality / boundary.size.width;
 
       for (var i = 0; i < frameCount; i++) {
         if (!mounted) return;
+        final sceneIndex = i ~/ framesPerScene;
+        final sceneFrame = i % framesPerScene;
+        final scene = scenesToExport[sceneIndex];
+        if (widget.project.activeSceneId != scene.id) {
+          widget.project.selectScene(scene.id);
+        }
 
         setState(() {
-          _playheadMs = i * 1000 / fps;
+          _playheadMs = sceneFrame * 1000 / fps;
         });
-
-        _previewController.value = i / frameCount;
-
+        _previewController.value = sceneFrame / framesPerScene;
         await WidgetsBinding.instance.endOfFrame;
 
         final current =
             _stageCaptureKey.currentContext?.findRenderObject();
-
         if (current is! RenderRepaintBoundary) {
-          throw StateError(
-            'Canvas capture surface is unavailable.',
-          );
+          throw StateError('Canvas capture surface is unavailable.');
         }
-
-        final image = await current.toImage(
-          pixelRatio: pixelRatio,
-        );
-
+        final image = await current.toImage(pixelRatio: pixelRatio);
         ByteData? bytes;
-
         try {
-          bytes = await image.toByteData(
-            format: ui.ImageByteFormat.png,
-          );
+          bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         } finally {
           image.dispose();
         }
-
         if (bytes == null) {
-          throw StateError(
-            'Could not capture animation frame ${i + 1}.',
-          );
+          throw StateError('Could not capture animation frame ${i + 1}.');
         }
-
         final frame = File(
-          '${frames.path}/frame_'
-          '${(i + 1).toString().padLeft(6, '0')}.png',
+          '${frames.path}/frame_${(i + 1).toString().padLeft(6, '0')}.png',
         );
-
-        await frame.writeAsBytes(
-          bytes.buffer.asUint8List(),
-          flush: false,
-        );
-
+        await frame.writeAsBytes(bytes.buffer.asUint8List(), flush: false);
         if (i % 3 == 0 || i == frameCount - 1) {
           if (mounted) {
             setState(() {
-              _exportProgress =
-                  ((i + 1) / frameCount) * 0.8;
+              _exportProgress = ((i + 1) / frameCount) * 0.8;
             });
           }
         }
@@ -1097,7 +1344,10 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         });
       }
 
-      final audio = _activeAudio?.path;
+      final audioTracks = <StudioAudioClip>[];
+      for (final clip in widget.project.audioClips) {
+        if (await File(clip.path).exists()) audioTracks.add(clip);
+      }
 
       final output = await _videoExporter.encodeMp4(
         framesDirectory: frames,
@@ -1105,7 +1355,9 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         width: quality,
         height: (quality * 16 / 9).round(),
         fps: fps,
-        audioPath: audio,
+        audioPaths: audioTracks.map((clip) => clip.path).toList(),
+        audioStartOffsetsMs: audioTracks.map((clip) => clip.startMs).toList(),
+        audioVolumes: audioTracks.map((clip) => clip.volume).toList(),
       );
 
       if (mounted) {
@@ -1149,6 +1401,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
       if (mounted) {
         setState(() {
+          widget.project.selectScene(oldSceneId);
           _playheadMs = oldPlayhead;
           _exporting = false;
           _exportProgress = 0;
@@ -1195,13 +1448,14 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         path: target.path,
       );
 
+      _recordUndo(force: true);
       setState(() {
         widget.project.audioClips.add(clip);
         _activeAudioId = clip.id;
       });
 
       await _loadAudio(clip);
-      await _store.save(widget.project);
+      await _persistProject();
     } catch (error) {
       if (mounted) {
         _message('Could not import audio: $error');
@@ -1232,7 +1486,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
         });
       }
 
-      await _store.save(widget.project);
+      await _persistProject();
     } catch (e) {
       if (mounted) {
         _message('Could not open audio: $e');
@@ -1285,6 +1539,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
     }
 
     if (!mounted) return;
+    _recordUndo(force: true);
 
     setState(() {
       widget.project.audioClips.removeWhere(
@@ -1292,7 +1547,17 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       );
     });
 
-    await _store.save(widget.project);
+    await _persistProject();
+  }
+
+  Future<void> _updateAudioClip(
+    StudioAudioClip clip, {
+    double? volume,
+  }) async {
+    if (volume != null && _activeAudioId == clip.id) {
+      await _audioPlayer.setVolume(volume.clamp(0.0, 1.0).toDouble());
+    }
+    await _persistProject();
   }
 
   Widget _audioPanel() {
@@ -1342,7 +1607,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
               ),
             )
           else ...[
-            for (final clip in widget.project.audioClips)
+            for (final clip in widget.project.audioClips) ...[
               Row(
                 children: [
                   Expanded(
@@ -1361,17 +1626,58 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                       ),
                     ),
                   ),
+                  Text(
+                    'Start ${(clip.startMs / 1000).toStringAsFixed(1)}s',
+                    style: const TextStyle(fontSize: 9, color: Colors.white60),
+                  ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     iconSize: 18,
                     onPressed: () => _removeAudio(clip),
-                    icon: const Icon(
-                      Icons.close,
-                      color: Colors.redAccent,
+                    icon: const Icon(Icons.close, color: Colors.redAccent),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  const SizedBox(width: 4),
+                  const Text('Offset', style: TextStyle(fontSize: 9)),
+                  Expanded(
+                    child: Slider(
+                      value: clip.startMs.clamp(0, widget.project.scenes.length * 10000).toDouble(),
+                      min: 0,
+                      max: (widget.project.scenes.length * 10000).toDouble(),
+                      onChanged: (value) {
+                        _recordUndo();
+                        setState(() {
+                          clip.startMs = value.round();
+                        });
+                      },
+                      onChangeEnd: (_) => _persistProject(),
+                    ),
+                  ),
+                  const Text('Vol', style: TextStyle(fontSize: 9)),
+                  SizedBox(
+                    width: 88,
+                    child: Slider(
+                      value: clip.volume.clamp(0.0, 1.0).toDouble(),
+                      min: 0,
+                      max: 1,
+                      onChanged: (value) {
+                        _recordUndo();
+                        setState(() {
+                          clip.volume = value;
+                          if (_activeAudioId == clip.id) {
+                            _audioPlayer.setVolume(value);
+                          }
+                        });
+                      },
+                      onChangeEnd: (_) => _updateAudioClip(clip),
                     ),
                   ),
                 ],
               ),
+            ],
             Row(
               children: [
                 IconButton(
@@ -1416,7 +1722,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
               ],
             ),
             const Text(
-              'Audio playback is available. Clip start offset and automatic phoneme-level lip sync are planned for later refinement.',
+              'Set an offset and volume for each clip. MP4 export mixes all tracks; preview plays the selected clip independently.',
               style: TextStyle(
                 fontSize: 9,
                 color: Colors.white54,
@@ -1569,6 +1875,20 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
                   color: Colors.white54,
                 ),
               ),
+              if (selected != null && selected.kind != 'background') ...[
+                IconButton(
+                  tooltip: 'Move layer backward',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _moveSelectedLayer(-1),
+                  icon: const Icon(Icons.arrow_downward, size: 18),
+                ),
+                IconButton(
+                  tooltip: 'Move layer forward',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _moveSelectedLayer(1),
+                  icon: const Icon(Icons.arrow_upward, size: 18),
+                ),
+              ],
               if (selected != null)
                 IconButton(
                   visualDensity: VisualDensity.compact,

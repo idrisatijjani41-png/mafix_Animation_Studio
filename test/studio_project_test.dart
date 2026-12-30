@@ -30,7 +30,9 @@ void main() {
           id: 'audio-1',
           name: 'voice.mp3',
           path: '/local/voice.mp3',
+          startMs: 2500,
           durationMs: 5000,
+          volume: 0.65,
         ),
       );
 
@@ -42,6 +44,71 @@ void main() {
       expect(restored.items.single.keyframes.single.timeMs, 2500);
       expect(restored.items.single.keyframes.single.motion, 'Walk');
       expect(restored.audioClips.single.durationMs, 5000);
+      expect(restored.audioClips.single.startMs, 2500);
+      expect(restored.audioClips.single.volume, closeTo(0.65, 0.0001));
+    });
+
+    test('migrates legacy items into the first scene', () {
+      final restored = StudioProject.decode(
+        '{"id":"legacy","name":"Legacy","items":[{"id":"a","name":"Man","kind":"character","source":"char_man"}]}',
+      );
+
+      expect(restored.scenes, hasLength(1));
+      expect(restored.activeScene.name, 'Scene 1');
+      expect(restored.items.single.id, 'a');
+    });
+
+    test('persists multiple scenes and the selected scene', () {
+      final project = StudioProject(id: 'multi', name: 'Multi scene');
+      project.items.add(StudioItem(
+        id: 'first-item', name: 'Man', kind: 'character', source: 'char_man'));
+      final second = project.addScene(name: 'Second');
+      second.items.add(StudioItem(
+        id: 'second-item', name: 'Woman', kind: 'character', source: 'char_woman'));
+
+      final restored = StudioProject.decode(project.encode());
+
+      expect(restored.scenes, hasLength(2));
+      expect(restored.activeScene.name, 'Second');
+      expect(restored.items.single.id, 'second-item');
+      restored.selectScene(restored.scenes.first.id);
+      expect(restored.items.single.id, 'first-item');
+    });
+
+    test('restores complete project state from a history snapshot', () {
+      final project = StudioProject(id: 'history', name: 'Before');
+      project.items.add(StudioItem(
+        id: 'before-item', name: 'Man', kind: 'character', source: 'char_man'));
+      final snapshot = StudioProject.decode(project.encode());
+
+      project.name = 'After';
+      project.items.clear();
+      project.addScene(name: 'Extra');
+      project.audioClips.add(StudioAudioClip(
+        id: 'sound', name: 'sound.mp3', path: '/sound.mp3'));
+
+      project.restoreFrom(snapshot);
+
+      expect(project.name, 'Before');
+      expect(project.scenes, hasLength(1));
+      expect(project.items.single.id, 'before-item');
+      expect(project.audioClips, isEmpty);
+    });
+
+    test('duplicates scene contents independently and protects final scene', () {
+      final project = StudioProject(id: 'copy', name: 'Copy test');
+      project.items.add(StudioItem(
+        id: 'source-item', name: 'Man', kind: 'character', source: 'char_man'));
+
+      final copy = project.duplicateActiveScene();
+      expect(copy.items, hasLength(1));
+      expect(copy.items.single.id, 'source-item');
+      copy.items.single.x = .9;
+      expect(project.scenes.first.items.single.x, .5);
+
+      expect(project.removeActiveScene(), isTrue);
+      expect(project.scenes, hasLength(1));
+      expect(project.removeActiveScene(), isFalse);
     });
 
     test('loads an older project without audio or keyframe fields', () {

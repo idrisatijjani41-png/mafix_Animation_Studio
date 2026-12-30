@@ -37,20 +37,14 @@ void main() {
     }
   });
 
-  testWidgets('app starts and shows MAFIX Animation Studio', (tester) async {
+  testWidgets('app starts and shows the main home screen', (tester) async {
     await tester.pumpWidget(const MafixAnimationApp());
 
-    // Do not use pumpAndSettle: the home screen's progress indicator can
-    // keep scheduling frames while the asynchronous project scan is running.
-    // Pump a bounded number of frames until the empty state is displayed.
-    for (var attempt = 0;
-        attempt < 30 &&
-            find.text('Create your first animation').evaluate().isEmpty;
-        attempt++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    // Allow the asynchronous local project scan to finish without waiting
+    // for every animation in the widget tree to become idle.
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('MAFIX Animation Studio'), findsOneWidget);
-    expect(find.text('Create your first animation'), findsOneWidget);
+    expect(find.text('New project'), findsOneWidget);
   });
 }

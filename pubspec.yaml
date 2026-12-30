@@ -1,3 +1,4 @@
+
 name: mafix_animation_studio
 description: Offline-first 2D animation studio for Android.
 publish_to: 'none'
@@ -12,7 +13,7 @@ dependencies:
   material_ui: ^1.14.0
   image_picker: ^1.1.2
   path_provider: ^2.1.5
-  file_picker: ^8.3.7
+  file_picker: ^13.6.3
   just_audio: ^0.9.42
   ffmpeg_kit_flutter_new_full: ^4.0.2
 

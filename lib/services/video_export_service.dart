@@ -22,7 +22,9 @@ class VideoExportService {
     required int width,
     required int height,
     required int fps,
-    String? audioPath,
+    List<String> audioPaths = const [],
+    List<int> audioStartOffsetsMs = const [],
+    List<double> audioVolumes = const [],
   }) async {
     if (frameCount < 1) throw ArgumentError.value(frameCount, 'frameCount');
     if (width < 2 || height < 2 || fps < 1) {
@@ -36,8 +38,19 @@ class VideoExportService {
       '${outputDirectory.path}/MAFIX_${DateTime.now().millisecondsSinceEpoch}.mp4',
     );
     final duration = frameCount / fps;
-    final hasAudio = audioPath != null && await File(audioPath).exists();
-
+    final validAudioPaths = <String>[];
+    final validOffsets = <int>[];
+    final validVolumes = <double>[];
+    for (var i = 0; i < audioPaths.length; i++) {
+      if (!await File(audioPaths[i]).exists()) continue;
+      validAudioPaths.add(audioPaths[i]);
+      validOffsets.add(i < audioStartOffsetsMs.length
+          ? audioStartOffsetsMs[i].clamp(0, 86400000).toInt()
+          : 0);
+      validVolumes.add(i < audioVolumes.length
+          ? audioVolumes[i].clamp(0.0, 1.0).toDouble()
+          : 1.0);
+    }
     final args = <String>[
       '-y',
       '-hide_banner',
@@ -45,8 +58,14 @@ class VideoExportService {
       '-framerate', '$fps',
       '-i', '${framesDirectory.path}/frame_%06d.png',
     ];
-    if (hasAudio) {
-      args.addAll(['-i', audioPath]);
+    for (var i = 0; i < validAudioPaths.length; i++) {
+      if (validOffsets[i] > 0) {
+        args.addAll([
+          '-itsoffset',
+          (validOffsets[i] / 1000).toStringAsFixed(3),
+        ]);
+      }
+      args.addAll(['-i', validAudioPaths[i]]);
     }
     args.addAll([
       '-t', duration.toStringAsFixed(3),
@@ -58,8 +77,33 @@ class VideoExportService {
       '-b:v', width >= 1080 ? '6M' : '3M',
       '-r', '$fps',
     ]);
-    if (hasAudio) {
-      args.addAll(['-c:a', 'aac', '-b:a', '128k']);
+    if (validAudioPaths.length == 1) {
+      args.addAll([
+        '-map', '0:v:0',
+        '-map', '1:a:0',
+        '-af', 'volume=${validVolumes.first.toStringAsFixed(2)}',
+        '-c:a', 'aac', '-b:a', '128k',
+      ]);
+    } else if (validAudioPaths.length > 1) {
+      final filters = <String>[];
+      final mixInputs = <String>[];
+      for (var i = 0; i < validAudioPaths.length; i++) {
+        final label = 'audio$i';
+        filters.add(
+          '[${i + 1}:a]volume=${validVolumes[i].toStringAsFixed(2)}[$label]',
+        );
+        mixInputs.add('[$label]');
+      }
+      filters.add(
+        '${mixInputs.join()}amix=inputs=${validAudioPaths.length}:'
+        'duration=longest:dropout_transition=0[aout]',
+      );
+      args.addAll([
+        '-filter_complex', filters.join(';'),
+        '-map', '0:v:0',
+        '-map', '[aout]',
+        '-c:a', 'aac', '-b:a', '192k',
+      ]);
     } else {
       args.add('-an');
     }

@@ -25,6 +25,8 @@ class VideoExportService {
     List<String> audioPaths = const [],
     List<int> audioStartOffsetsMs = const [],
     List<double> audioVolumes = const [],
+    List<int> audioSourceOffsetsMs = const [],
+    List<int> audioDurationsMs = const [],
   }) async {
     if (frameCount < 1) throw ArgumentError.value(frameCount, 'frameCount');
     if (width < 2 || height < 2 || fps < 1) {
@@ -41,6 +43,8 @@ class VideoExportService {
     final validAudioPaths = <String>[];
     final validOffsets = <int>[];
     final validVolumes = <double>[];
+    final validSourceOffsets = <int>[];
+    final validDurations = <int>[];
     for (var i = 0; i < audioPaths.length; i++) {
       if (!await File(audioPaths[i]).exists()) continue;
       validAudioPaths.add(audioPaths[i]);
@@ -50,6 +54,11 @@ class VideoExportService {
       validVolumes.add(i < audioVolumes.length
           ? audioVolumes[i].clamp(0.0, 1.0).toDouble()
           : 1.0);
+      validSourceOffsets.add(i < audioSourceOffsetsMs.length
+          ? audioSourceOffsetsMs[i].clamp(0, 86400000).toInt()
+          : 0);
+      final requestedDuration = i < audioDurationsMs.length ? audioDurationsMs[i] : 0;
+      validDurations.add(requestedDuration > 0 ? requestedDuration : (duration * 1000).round());
     }
     final args = <String>[
       '-y',
@@ -59,12 +68,6 @@ class VideoExportService {
       '-i', '${framesDirectory.path}/frame_%06d.png',
     ];
     for (var i = 0; i < validAudioPaths.length; i++) {
-      if (validOffsets[i] > 0) {
-        args.addAll([
-          '-itsoffset',
-          (validOffsets[i] / 1000).toStringAsFixed(3),
-        ]);
-      }
       args.addAll(['-i', validAudioPaths[i]]);
     }
     args.addAll([
@@ -77,32 +80,36 @@ class VideoExportService {
       '-b:v', width >= 1080 ? '6M' : '3M',
       '-r', '$fps',
     ]);
-    if (validAudioPaths.length == 1) {
-      args.addAll([
-        '-map', '0:v:0',
-        '-map', '1:a:0',
-        '-af', 'volume=${validVolumes.first.toStringAsFixed(2)}',
-        '-c:a', 'aac', '-b:a', '128k',
-      ]);
-    } else if (validAudioPaths.length > 1) {
+    if (validAudioPaths.isNotEmpty) {
       final filters = <String>[];
       final mixInputs = <String>[];
       for (var i = 0; i < validAudioPaths.length; i++) {
         final label = 'audio$i';
+        final sourceStart = (validSourceOffsets[i] / 1000).toStringAsFixed(3);
+        final clipDuration = (validDurations[i] / 1000).toStringAsFixed(3);
+        final delay = validOffsets[i].clamp(0, (duration * 1000).round());
         filters.add(
-          '[${i + 1}:a]volume=${validVolumes[i].toStringAsFixed(2)}[$label]',
+          '[${i + 1}:a]atrim=start=$sourceStart:duration=$clipDuration,'
+          'asetpts=PTS-STARTPTS,adelay=$delay|$delay,'
+          'volume=${validVolumes[i].toStringAsFixed(3)}[$label]',
         );
         mixInputs.add('[$label]');
       }
-      filters.add(
-        '${mixInputs.join()}amix=inputs=${validAudioPaths.length}:'
-        'duration=longest:dropout_transition=0[aout]',
-      );
+      if (validAudioPaths.length == 1) {
+        filters.add('${mixInputs.single}atrim=duration=${duration.toStringAsFixed(3)}[aout]');
+      } else {
+        filters.add(
+          '${mixInputs.join()}amix=inputs=${validAudioPaths.length}:'
+          'duration=longest:dropout_transition=0,'
+          'atrim=duration=${duration.toStringAsFixed(3)}[aout]',
+        );
+      }
       args.addAll([
         '-filter_complex', filters.join(';'),
         '-map', '0:v:0',
         '-map', '[aout]',
-        '-c:a', 'aac', '-b:a', '192k',
+        '-c:a', 'aac',
+        '-b:a', validAudioPaths.length == 1 ? '128k' : '192k',
       ]);
     } else {
       args.add('-an');

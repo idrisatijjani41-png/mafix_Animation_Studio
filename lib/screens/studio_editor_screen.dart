@@ -68,7 +68,6 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
   final TimelineEditingEngine _timelineEngine = const TimelineEditingEngine();
   final TimelineValidator _timelineValidator = const TimelineValidator();
   late final ProjectCommandRuntime _commandRuntime;
-  late TimelineDocument _timelineDocument;
   bool _extensionsLoaded = false;
 
   String _libraryTab = 'Characters';
@@ -267,7 +266,6 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       _visualEffects
         ..clear()
         ..addAll(bundle?.effects ?? const <String, VisualEffects>{});
-      _timelineDocument = _timelineFromProject();
       setState(() => _extensionsLoaded = true);
     } catch (error) {
       if (mounted) {
@@ -404,7 +402,6 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       widget.project.audioClips
         ..clear()
         ..addAll(updated);
-      _timelineDocument = document;
     });
     await _persistProject();
     await _saveAiExtensions();

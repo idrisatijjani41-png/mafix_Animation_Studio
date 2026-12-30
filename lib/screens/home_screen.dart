@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/studio_project.dart';
 import '../services/project_store.dart';
 import 'studio_editor_screen.dart';

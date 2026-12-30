@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -316,7 +316,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen> with SingleTick
     final selected = _selected;
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () async { await _save(); if (mounted) Navigator.pop(context); }),
+        leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () async { await _save(); if (!context.mounted) return; Navigator.pop(context); }),
         title: Text(widget.project.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         actions: [IconButton(tooltip: 'Export MP4', onPressed: _exporting ? null : _showExportOptions, icon: const Icon(Icons.movie_creation_outlined)), IconButton(tooltip: 'Save', onPressed: _save, icon: _saving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.save_outlined))],
       ),

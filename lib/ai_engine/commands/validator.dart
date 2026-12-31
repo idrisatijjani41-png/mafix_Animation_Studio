@@ -55,14 +55,65 @@ class StudioCommandValidator {
     switch (c.action) {
       case 'object.move':
         check('x', 0, 1); check('y', 0, 1); break;
+      case 'scene.set_transition':
+        check('fadeInMs', 0, 120000); check('fadeOutMs', 0, 120000);
+        break;
+      case 'object.add':
+        check('textFontSize', 8, 96); check('startMs', 0, 3600000);
+        check('durationMs', 1, 3600000);
+        final renderTier = c.params['renderTier'];
+        if (renderTier != null && !const {'Lite', 'Studio', 'Max'}.contains(renderTier)) {
+          errors.add('$i: renderTier must be Lite, Studio or Max');
+        }
+        break;
+      case 'object.set_quality':
+        final tier = c.params['tier'];
+        if (tier != null && !const {'Lite', 'Studio', 'Max'}.contains(tier)) {
+          errors.add('$i: tier must be Lite, Studio or Max');
+        }
+        break;
+      case 'object.set_state':
+        for (final key in ['visible', 'locked']) {
+          final value = c.params[key];
+          if (value != null && value is! bool) errors.add('$i: $key must be boolean');
+        }
+        break;
+      case 'object.set_video_clip':
+        check('startMs', 0, 3600000);
+        check('sourceStartMs', 0, 86400000);
+        check('durationMs', 1, 3600000);
+        break;
+      case 'object.set_text':
+        check('textFontSize', 8, 96); check('startMs', 0, 3600000);
+        check('durationMs', 1, 3600000);
+        final align = c.params['textAlign'];
+        if (align != null && !const {'left', 'center', 'right'}.contains(align)) {
+          errors.add('$i: textAlign must be left, center or right');
+        }
+        break;
       case 'object.set_visual':
         check('opacity', 0, 1); check('blur', 0, 100);
-        check('brightness', 0, 2); check('rotation', -3600, 3600);
-        check('speed', .1, 4); break;
+        check('brightness', 0, 2); check('saturation', 0, 2);
+        check('contrast', 0, 2); check('temperature', -1, 1);
+        check('tint', -1, 1); check('scaleX', .1, 4); check('scaleY', .1, 4);
+        check('cropWidth', .2, 1); check('cropHeight', .2, 1);
+        check('shadowOpacity', 0, 1);
+        check('shadowBlur', 0, 100); check('shadowOffsetX', -100, 100);
+        check('shadowOffsetY', -100, 100);
+        check('chromaKeySimilarity', 0, 1);
+        check('chromaKeySmoothness', .001, 1); check('chromaKeySpill', 0, 1);
+        check('rotation', -3600, 3600);
+        check('speed', .1, 4);
+        final mask = c.params['maskType'];
+        if (mask != null && !const {'none', 'circle', 'rounded'}.contains(mask)) {
+          errors.add('$i: maskType must be none, circle or rounded');
+        }
+        break;
       case 'audio.add':
       case 'audio.update':
         check('startMs', 0, 86400000); check('sourceStartMs', 0, 86400000);
-        check('durationMs', 1, 86400000); check('volume', 0, 1); break;
+        check('durationMs', 1, 86400000); check('volume', 0, 1);
+        check('speed', .5, 2); break;
       case 'audio.split':
         check('splitAtMs', 1, 86400000); break;
       case 'timeline.seek':

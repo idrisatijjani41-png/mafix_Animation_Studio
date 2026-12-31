@@ -86,6 +86,23 @@ class TimelineEditingEngine {
     return TimelineDocument(tracks: document.tracks, clips: clips);
   }
 
+  TimelineDocument setAudioSpeed(
+    TimelineDocument document, {
+    required String clipId,
+    required double speed,
+  }) {
+    if (!speed.isFinite || speed < .5 || speed > 2) {
+      throw ArgumentError('Audio speed must be between 0.5 and 2.0.');
+    }
+    final clip = _requireClip(document, clipId);
+    final track = _requireTrack(document, clip.trackId);
+    _requireUnlockedTrack(document, clip.trackId);
+    if (track.kind != TimelineTrackKind.audio) {
+      throw StateError('Speed can only be changed on an audio track.');
+    }
+    return _replaceClip(document, clip.copyWith(speed: speed));
+  }
+
   TimelineDocument setAudioVolume(
     TimelineDocument document, {
     required String clipId,

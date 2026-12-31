@@ -105,10 +105,13 @@ class TimelineValidator {
         ));
       }
 
-      if (!clip.speed.isFinite || clip.speed <= 0) {
+      final trackKind = track.isEmpty ? null : track.first.kind;
+      final minSpeed = trackKind == TimelineTrackKind.audio ? .5 : .1;
+      final maxSpeed = trackKind == TimelineTrackKind.audio ? 2.0 : 4.0;
+      if (!clip.speed.isFinite || clip.speed < minSpeed || clip.speed > maxSpeed) {
         issues.add(TimelineValidationIssue(
           code: 'invalid_speed',
-          message: 'Clip ${clip.id} speed must be finite and greater than zero.',
+          message: 'Clip ${clip.id} speed must be between $minSpeed and $maxSpeed.',
           clipId: clip.id,
         ));
       }

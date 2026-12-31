@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../extension/visual_effects.dart';
 
 /// Widget compositor for preview surfaces.
-/// Export renderers must implement the same effects in their own frame pipeline.
+/// The editor stage uses this same compositor for preview and MP4 frame capture.
 class EffectsRenderer {
   const EffectsRenderer._();
 
@@ -48,6 +48,37 @@ class EffectsRenderer {
       );
     }
 
+    if (effects.saturation != 1) {
+      final s = effects.saturation.clamp(0.0, 2.0).toDouble();
+      final inv = 1 - s;
+      const r = .213, g = .715, b = .072;
+      result = ColorFiltered(
+        colorFilter: ColorFilter.matrix(<double>[
+          r * inv + s, g * inv, b * inv, 0, 0,
+          r * inv, g * inv + s, b * inv, 0, 0,
+          r * inv, g * inv, b * inv + s, 0, 0,
+          0, 0, 0, 1, 0,
+        ]),
+        child: result,
+      );
+    }
+
+    if (effects.contrast != 1 || effects.temperature != 0 || effects.tint != 0) {
+      final c = effects.contrast.clamp(0.0, 2.0).toDouble();
+      final t = effects.temperature.clamp(-1.0, 1.0).toDouble() * 28;
+      final tint = effects.tint.clamp(-1.0, 1.0).toDouble() * 22;
+      final offset = 128 * (1 - c);
+      result = ColorFiltered(
+        colorFilter: ColorFilter.matrix(<double>[
+          c, 0, 0, 0, offset + t,
+          0, c, 0, 0, offset + tint,
+          0, 0, c, 0, offset - t,
+          0, 0, 0, 1, 0,
+        ]),
+        child: result,
+      );
+    }
+
     if (effects.blur > 0) {
       final sigma = effects.blur.clamp(0.0, 100.0).toDouble();
       result = ImageFiltered(
@@ -82,6 +113,62 @@ class EffectsRenderer {
         alignment: alignment,
         child: result,
       );
+    }
+
+    if (effects.scaleX != 1 || effects.scaleY != 1) {
+      result = Transform.scale(
+        scaleX: effects.scaleX,
+        scaleY: effects.scaleY,
+        alignment: alignment,
+        child: result,
+      );
+    }
+
+    if (effects.cropWidth < .999 || effects.cropHeight < .999) {
+      final cropWidth = effects.cropWidth.clamp(.2, 1).toDouble();
+      final cropHeight = effects.cropHeight.clamp(.2, 1).toDouble();
+      final cropChild = result;
+      result = LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final height = constraints.maxHeight;
+          if (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
+            return ClipRect(child: cropChild);
+          }
+          final expandedWidth = width / cropWidth;
+          final expandedHeight = height / cropHeight;
+          return ClipRect(
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: OverflowBox(
+                alignment: Alignment.center,
+                minWidth: expandedWidth,
+                maxWidth: expandedWidth,
+                minHeight: expandedHeight,
+                maxHeight: expandedHeight,
+                child: SizedBox(
+                  width: expandedWidth,
+                  height: expandedHeight,
+                  child: cropChild,
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    switch (effects.maskType) {
+      case 'circle':
+        result = ClipOval(child: result);
+        break;
+      case 'rounded':
+        result = ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: result,
+        );
+        break;
     }
     return result;
   }

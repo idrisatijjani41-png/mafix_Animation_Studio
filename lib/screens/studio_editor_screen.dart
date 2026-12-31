@@ -1578,7 +1578,6 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       final files = await FilePicker.pickFiles(type: FileType.video, allowMultiple: false);
       if (files.isEmpty || !mounted) return;
       final picked = files.single;
-      final sourcePath = picked.path;
       final root = await getApplicationDocumentsDirectory();
       final directory = Directory('${root.path}/mafix_assets');
       await directory.create(recursive: true);
@@ -1638,7 +1637,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
           widget.project.audioClips.add(StudioAudioClip(
             id: '${item.id}_audio',
             name: '${picked.name} audio',
-            path: extractedAudioPath!,
+            path: extractedAudioPath,
             startMs: _activeSceneStartOffsetMs + item.startMs,
             durationMs: durationMs,
           ));
@@ -2038,6 +2037,11 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
             tooltip: 'Redo',
             onPressed: _redoHistory.isEmpty || _exporting ? null : _redo,
             icon: const Icon(Icons.redo),
+          ),
+          IconButton(
+            tooltip: 'Downloads',
+            onPressed: _exporting ? null : _showDownloads,
+            icon: const Icon(Icons.download_for_offline_outlined),
           ),
           IconButton(
             tooltip: 'Export MP4',

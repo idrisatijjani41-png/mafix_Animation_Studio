@@ -1769,15 +1769,16 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
   // UPDATED: Compatible with the newer file_picker API.
   Future<void> _importAudio() async {
     try {
-      final result = await FilePicker.pickFiles(
-        type: FileType.audio,
-      );
+      final files = await FilePicker.pickFiles(
+  type: FileType.audio,
+  allowMultiple: false,
+);
 
-      if (result == null || result.files.isEmpty || !mounted) {
-        return;
-      }
+if (files.isEmpty || !mounted) {
+  return;
+}
 
-      final picked = result.files.single;
+final picked = files.single;
 
       if (picked.path == null) {
         _message('Could not access the selected audio file.');

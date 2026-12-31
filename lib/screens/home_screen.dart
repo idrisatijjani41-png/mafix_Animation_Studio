@@ -306,7 +306,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 applicationName: 'MAFIX Animation Studio',
                 applicationVersion: '0.1.0',
                 children: const [
-                  Text('Offline-first 2D animation editor. Phase 1 foundation.'),
+                  Text('Offline-first animation and video editor with timeline, effects, audio and optional MAFIX AI Agent.'),
                 ],
               ),
               icon: const Icon(Icons.info_outline),

@@ -54,8 +54,18 @@ class CommandPreview {
         return 'Move object to x=${p['x'] ?? 'unchanged'}, y=${p['y'] ?? 'unchanged'}.';
       case 'object.transform':
         return 'Change object position, size or rotation.';
+      case 'scene.set_transition':
+        return 'Set scene fade-in and fade-out transitions.';
+      case 'object.set_quality':
+        return 'Change the built-in character rendering tier.';
+      case 'object.set_state':
+        return 'Change layer visibility and lock state.';
+      case 'object.set_video_clip':
+        return 'Move or trim the selected video clip and update its source in-point.';
+      case 'object.set_text':
+        return 'Edit subtitle text, color, font, alignment and on-screen timing.';
       case 'object.set_visual':
-        return 'Apply visual effects including opacity, blur, brightness, flip, rotation and shadow.';
+        return 'Apply opacity, blur, brightness, color grading, crop, flip, rotation, mask, drop shadow and chroma key.';
       case 'object.remove':
         return 'Remove object ${command.targetId}.';
       case 'scene.delete':

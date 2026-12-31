@@ -50,11 +50,15 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
             'id': item.id,
             'name': item.name,
             'kind': item.kind,
-            'source': item.source,
+            'source': item.source.startsWith('file:') ? 'local_file' : item.source,
             'x': item.x,
             'y': item.y,
             'scale': item.scale,
             'rotation': item.rotation,
+            'startMs': item.startMs,
+            'durationMs': item.durationMs,
+            'sourceStartMs': item.sourceStartMs,
+            'sourceDurationMs': item.sourceDurationMs,
             'motion': item.motion,
             'expression': item.expression,
             'keyframes': item.keyframes.map((frame) {
@@ -101,6 +105,8 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         'supportsObjects': true,
         'supportsKeyframes': true,
         'supportsAudioTimeline': true,
+        'supportsVideoClips': true,
+        'supportsVideoTracks': true,
         'supportsExportCallback': onExport != null,
       },
     };
@@ -157,11 +163,26 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
           throw ArgumentError('durationMs must be 100..3600000.');
         }
         project.activeScene.durationMs = duration;
+        _syncLinkedVideoAudioOffsets();
+        project.activeScene.fadeInMs = project.activeScene.fadeInMs.clamp(0, duration).toInt();
+        project.activeScene.fadeOutMs = project.activeScene.fadeOutMs.clamp(0, duration).toInt();
+        _changed();
+        break;
+      case 'scene.set_transition':
+        final fadeIn = _int(p, 'fadeInMs', project.activeScene.fadeInMs);
+        final fadeOut = _int(p, 'fadeOutMs', project.activeScene.fadeOutMs);
+        if (fadeIn < 0 || fadeOut < 0 || fadeIn > project.activeScene.durationMs ||
+            fadeOut > project.activeScene.durationMs) {
+          throw ArgumentError('Fade durations must be within the scene duration.');
+        }
+        project.activeScene
+          ..fadeInMs = fadeIn
+          ..fadeOutMs = fadeOut;
         _changed();
         break;
       case 'object.add':
         final kind = _requiredString(p, 'kind');
-        if (!const {'character', 'background', 'prop'}.contains(kind)) {
+        if (!const {'character', 'background', 'prop', 'text'}.contains(kind)) {
           throw ArgumentError('Unsupported object kind: $kind');
         }
         final item = StudioItem(
@@ -169,10 +190,21 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
           name: _string(p, 'name', 'New $kind'),
           kind: kind,
           source: _requiredString(p, 'source'),
+          renderTier: const {'Lite', 'Studio', 'Max'}.contains(p['renderTier'])
+              ? p['renderTier'] as String : 'Studio',
           x: _number(p, 'x', .5),
           y: _number(p, 'y', .5),
           scale: _number(p, 'scale', 1),
           rotation: _number(p, 'rotation', 0),
+          textColor: _string(p, 'textColor', '#FFFFFF'),
+          textFontSize: _number(p, 'textFontSize', 28).clamp(8, 96).toDouble(),
+          textBold: _bool(p, 'textBold', true),
+          textOutline: _bool(p, 'textOutline', true),
+          textAlign: const {'left', 'center', 'right'}.contains(p['textAlign'])
+              ? p['textAlign'] as String : 'center',
+          startMs: _int(p, 'startMs', 0).clamp(0, 3600000).toInt(),
+          durationMs: _int(p, 'durationMs', 5000).clamp(1, 3600000).toInt(),
+          sourceStartMs: _int(p, 'sourceStartMs', 0).clamp(0, 86400000).toInt(),
         );
         if (_findItem(item.id) != null) {
           throw StateError('Object ID already exists.');
@@ -184,6 +216,9 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
       case 'object.remove':
         final item = _targetItem(command);
         project.items.remove(item);
+        if (item.kind == 'video') {
+          project.audioClips.removeWhere((clip) => clip.id == '${item.id}_audio');
+        }
         selection.removeMissing(project.items.map((e) => e.id).toSet());
         effects.remove(item.id);
         _changed();
@@ -219,9 +254,82 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
             _number(p, 'rotation', item.rotation).clamp(-3600, 3600).toDouble();
         _changed();
         break;
+      case 'object.set_quality':
+        final item = _targetItem(command);
+        if (item.kind != 'character' || item.source.startsWith('file:')) {
+          throw StateError('Quality tiers are available for built-in characters.');
+        }
+        final tier = _requiredString(p, 'tier');
+        if (!const {'Lite', 'Studio', 'Max'}.contains(tier)) {
+          throw ArgumentError('tier must be Lite, Studio or Max.');
+        }
+        item.renderTier = tier;
+        _changed();
+        break;
+      case 'object.set_state':
+        final item = _targetItem(command);
+        item.visible = _bool(p, 'visible', item.visible);
+        item.locked = _bool(p, 'locked', item.locked);
+        _changed();
+        break;
+      case 'object.set_video_clip':
+        final item = _targetItem(command);
+        if (item.kind != 'video') {
+          throw StateError('object.set_video_clip requires a video layer.');
+        }
+        final startMs = _int(p, 'startMs', item.startMs);
+        final sourceStartMs = _int(p, 'sourceStartMs', item.sourceStartMs);
+        final durationMs = _int(p, 'durationMs', item.durationMs);
+        final videoSpeed = (effects[item.id]?.speed ?? 1).clamp(.1, 4).toDouble();
+        if (startMs < 0 || sourceStartMs < 0 || durationMs <= 0 ||
+            startMs + durationMs > project.activeScene.durationMs ||
+            sourceStartMs + durationMs * videoSpeed > 86400000 ||
+            (item.sourceDurationMs > 0 && sourceStartMs + durationMs * videoSpeed > item.sourceDurationMs)) {
+          throw ArgumentError('Video clip timing values are invalid.');
+        }
+        item
+          ..startMs = startMs
+          ..sourceStartMs = sourceStartMs
+          ..durationMs = durationMs;
+        var sceneOffsetMs = 0;
+        for (final scene in project.scenes) {
+          if (scene.id == project.activeSceneId) break;
+          sceneOffsetMs += scene.durationMs.clamp(1000, 120000).toInt();
+        }
+        for (final audio in project.audioClips.where((clip) => clip.id == '${item.id}_audio')) {
+          audio
+            ..startMs = sceneOffsetMs + startMs
+            ..sourceStartMs = sourceStartMs
+            ..durationMs = durationMs;
+        }
+        _changed();
+        break;
+      case 'object.set_text':
+        final item = _targetItem(command);
+        if (item.kind != 'text') {
+          throw StateError('object.set_text requires a text layer.');
+        }
+        item.source = _string(p, 'text', item.source);
+        item.textColor = _string(p, 'textColor', item.textColor);
+        item.textFontSize = _number(p, 'textFontSize', item.textFontSize)
+            .clamp(8, 96).toDouble();
+        item.textBold = _bool(p, 'textBold', item.textBold);
+        item.textOutline = _bool(p, 'textOutline', item.textOutline);
+        final align = p['textAlign'];
+        if (align != null && const {'left', 'center', 'right'}.contains(align)) {
+          item.textAlign = align as String;
+        }
+        item.startMs = _int(p, 'startMs', item.startMs).clamp(0, 3600000).toInt();
+        item.durationMs = _int(p, 'durationMs', item.durationMs).clamp(1, 3600000).toInt();
+        _changed();
+        break;
       case 'object.set_visual':
         final item = _targetItem(command);
         final old = effects[item.id] ?? const VisualEffects();
+        final requestedSpeed = _number(p, 'speed', old.speed);
+        final nextSpeed = item.kind == 'video'
+            ? requestedSpeed.clamp(.5, 2).toDouble()
+            : requestedSpeed.clamp(.1, 4).toDouble();
         effects[item.id] = VisualEffects(
           flipX: _bool(p, 'flipX', old.flipX),
           flipY: _bool(p, 'flipY', old.flipY),
@@ -229,13 +337,52 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
           blur: _number(p, 'blur', old.blur).clamp(0, 100).toDouble(),
           brightness:
               _number(p, 'brightness', old.brightness).clamp(0, 2).toDouble(),
+          saturation:
+              _number(p, 'saturation', old.saturation).clamp(0, 2).toDouble(),
+          contrast:
+              _number(p, 'contrast', old.contrast).clamp(0, 2).toDouble(),
+          temperature:
+              _number(p, 'temperature', old.temperature).clamp(-1, 1).toDouble(),
+          tint: _number(p, 'tint', old.tint).clamp(-1, 1).toDouble(),
+          scaleX: _number(p, 'scaleX', old.scaleX).clamp(.1, 4).toDouble(),
+          scaleY: _number(p, 'scaleY', old.scaleY).clamp(.1, 4).toDouble(),
+          cropWidth: _number(p, 'cropWidth', old.cropWidth).clamp(.2, 1).toDouble(),
+          cropHeight: _number(p, 'cropHeight', old.cropHeight).clamp(.2, 1).toDouble(),
+          maskType: const {'none', 'circle', 'rounded'}.contains(p['maskType'])
+              ? p['maskType'] as String : old.maskType,
           rotation:
               _number(p, 'rotation', old.rotation).clamp(-3600, 3600).toDouble(),
-          speed: _number(p, 'speed', old.speed).clamp(.1, 4).toDouble(),
-          shadow: old.shadow,
-          chromaKey: old.chromaKey,
+          speed: nextSpeed,
+          shadow: ShadowEffect(
+            enabled: _bool(p, 'shadowEnabled', old.shadow.enabled),
+            color: old.shadow.color,
+            opacity: _number(p, 'shadowOpacity', old.shadow.opacity).clamp(0, 1).toDouble(),
+            blur: _number(p, 'shadowBlur', old.shadow.blur).clamp(0, 100).toDouble(),
+            offsetX: _number(p, 'shadowOffsetX', old.shadow.offsetX).clamp(-100, 100).toDouble(),
+            offsetY: _number(p, 'shadowOffsetY', old.shadow.offsetY).clamp(-100, 100).toDouble(),
+          ),
+          chromaKey: ChromaKeyEffect(
+            enabled: _bool(p, 'chromaKeyEnabled', old.chromaKey.enabled),
+            color: _string(p, 'chromaKeyColor', old.chromaKey.color),
+            similarity: _number(p, 'chromaKeySimilarity', old.chromaKey.similarity).clamp(0, 1).toDouble(),
+            smoothness: _number(p, 'chromaKeySmoothness', old.chromaKey.smoothness).clamp(.001, 1).toDouble(),
+            spill: _number(p, 'chromaKeySpill', old.chromaKey.spill).clamp(0, 1).toDouble(),
+          ),
           rimLight: old.rimLight,
         );
+        if (item.kind == 'video') {
+          if (item.sourceDurationMs > 0) {
+            final availableSourceMs = (item.sourceDurationMs - item.sourceStartMs).clamp(0, item.sourceDurationMs);
+            final maxTimelineMs = (availableSourceMs / nextSpeed).floor();
+            if (maxTimelineMs <= 0) throw StateError('Video source trim leaves no frames at this speed.');
+            if (item.durationMs > maxTimelineMs) item.durationMs = maxTimelineMs;
+          }
+          for (final audio in project.audioClips.where((clip) => clip.id == '${item.id}_audio')) {
+            audio
+              ..speed = nextSpeed.clamp(.5, 2).toDouble()
+              ..durationMs = item.durationMs;
+          }
+        }
         _changed();
         break;
       case 'object.set_layer_order':
@@ -341,6 +488,7 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
         clip.durationMs = _int(p, 'durationMs', clip.durationMs);
         clip.volume = _number(p, 'volume', clip.volume).clamp(0, 1).toDouble();
         clip.sourceStartMs = _int(p, 'sourceStartMs', clip.sourceStartMs);
+        clip.speed = _number(p, 'speed', clip.speed).clamp(.5, 2).toDouble();
         if (clip.startMs < 0 ||
             clip.sourceStartMs < 0 ||
             clip.durationMs <= 0) {
@@ -372,7 +520,8 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
           startMs: splitAt,
           durationMs: rightDuration,
           volume: clip.volume,
-          sourceStartMs: clip.sourceStartMs + leftDuration,
+          sourceStartMs: clip.sourceStartMs + (leftDuration * clip.speed).round(),
+          speed: clip.speed,
         ));
         _changed();
         break;
@@ -435,6 +584,33 @@ class ProjectCommandRuntime implements StudioCommandRuntime {
       if (item.id == id) return item;
     }
     return null;
+  }
+
+  void _syncLinkedVideoAudioOffsets() {
+    var sceneOffsetMs = 0;
+    for (final scene in project.scenes) {
+      final sceneDurationMs = scene.durationMs.clamp(1000, 120000).toInt();
+      for (final item in scene.items.where((entry) => entry.kind == 'video')) {
+        if (item.startMs >= sceneDurationMs) item.startMs = sceneDurationMs - 1;
+        final remainingSceneMs = sceneDurationMs - item.startMs;
+        var maximumDurationMs = remainingSceneMs;
+        if (item.sourceDurationMs > 0) {
+          final sourceRemainingMs = (item.sourceDurationMs - item.sourceStartMs).clamp(1, item.sourceDurationMs);
+          final speed = (effects[item.id]?.speed ?? 1).clamp(.5, 2).toDouble();
+          final maximumBySource = (sourceRemainingMs / speed).floor();
+          if (maximumBySource < maximumDurationMs) maximumDurationMs = maximumBySource;
+        }
+        if (maximumDurationMs < 1) maximumDurationMs = 1;
+        if (item.durationMs > maximumDurationMs) item.durationMs = maximumDurationMs;
+        for (final audio in project.audioClips.where((clip) => clip.id == '${item.id}_audio')) {
+          audio
+            ..startMs = sceneOffsetMs + item.startMs
+            ..sourceStartMs = item.sourceStartMs
+            ..durationMs = item.durationMs;
+        }
+      }
+      sceneOffsetMs += sceneDurationMs;
+    }
   }
 
   StudioItem _targetItem(StudioCommand command) {

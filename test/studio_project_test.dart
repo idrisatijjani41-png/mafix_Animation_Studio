@@ -34,6 +34,7 @@ void main() {
           durationMs: 5000,
           volume: 0.65,
           sourceStartMs: 1250,
+          speed: 1.25,
         ),
       );
 
@@ -48,6 +49,29 @@ void main() {
       expect(restored.audioClips.single.startMs, 2500);
       expect(restored.audioClips.single.volume, closeTo(0.65, 0.0001));
       expect(restored.audioClips.single.sourceStartMs, 1250);
+      expect(restored.audioClips.single.speed, 1.25);
+    });
+
+    test('persists imported video clip timing and layer state', () {
+      final project = StudioProject(id: 'video-project', name: 'Video project');
+      project.items.add(StudioItem(
+        id: 'video-1',
+        name: 'sample.mp4',
+        kind: 'video',
+        source: 'file:/private/sample.mp4',
+        startMs: 2400,
+        durationMs: 6200,
+        sourceStartMs: 1300,
+        sourceDurationMs: 15000,
+        visible: true,
+      ));
+      final restored = StudioProject.decode(project.encode());
+      final video = restored.items.single;
+      expect(video.kind, 'video');
+      expect(video.startMs, 2400);
+      expect(video.durationMs, 6200);
+      expect(video.sourceStartMs, 1300);
+      expect(video.sourceDurationMs, 15000);
     });
 
     test('migrates legacy items into the first scene', () {
@@ -58,6 +82,64 @@ void main() {
       expect(restored.scenes, hasLength(1));
       expect(restored.activeScene.name, 'Scene 1');
       expect(restored.items.single.id, 'a');
+    });
+
+    test('persists each scene duration independently', () {
+      final project = StudioProject(id: 'durations', name: 'Duration test');
+      project.activeScene.durationMs = 7500;
+      project.activeScene.fadeInMs = 500;
+      project.activeScene.fadeOutMs = 750;
+      final second = project.addScene(name: 'Long scene', durationMs: 42000);
+      second.durationMs = 42000;
+
+      final restored = StudioProject.decode(project.encode());
+
+      expect(restored.scenes, hasLength(2));
+      expect(restored.scenes.first.durationMs, 7500);
+      expect(restored.scenes.first.fadeInMs, 500);
+      expect(restored.scenes.first.fadeOutMs, 750);
+      expect(restored.scenes.last.durationMs, 42000);
+    });
+
+    test('persists layer visibility and lock state', () {
+      final project = StudioProject(id: 'layer-state', name: 'Layer state');
+      project.items.add(StudioItem(
+        id: 'layer-1', name: 'Layer', kind: 'character', source: 'char_man',
+        visible: false, locked: true, renderTier: 'Max',
+      ));
+      final restored = StudioProject.decode(project.encode());
+      expect(restored.items.single.visible, isFalse);
+      expect(restored.items.single.locked, isTrue);
+      expect(restored.items.single.renderTier, 'Max');
+    });
+
+    test('persists subtitle text styling and timing', () {
+      final project = StudioProject(id: 'subtitles', name: 'Subtitle test');
+      project.items.add(StudioItem(
+        id: 'subtitle-1',
+        name: 'Subtitle',
+        kind: 'text',
+        source: 'Hello world',
+        textColor: '#FFDD00',
+        textFontSize: 34,
+        textBold: true,
+        textOutline: false,
+        textAlign: 'left',
+        startMs: 1250,
+        durationMs: 3200,
+      ));
+
+      final restored = StudioProject.decode(project.encode());
+      final subtitle = restored.items.single;
+      expect(subtitle.kind, 'text');
+      expect(subtitle.source, 'Hello world');
+      expect(subtitle.textColor, '#FFDD00');
+      expect(subtitle.textFontSize, 34);
+      expect(subtitle.textBold, isTrue);
+      expect(subtitle.textOutline, isFalse);
+      expect(subtitle.textAlign, 'left');
+      expect(subtitle.startMs, 1250);
+      expect(subtitle.durationMs, 3200);
     });
 
     test('persists multiple scenes and the selected scene', () {

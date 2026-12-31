@@ -116,16 +116,15 @@ class _StudioAiAssistantSheetState extends State<StudioAiAssistantSheet> {
       _success = null;
     });
 
+    HttpStudioAiProvider? provider;
     try {
-      widget.beforeApply();
-      final provider = HttpStudioAiProvider(
-        // The provider is not used during execute; this instance is not needed.
+      provider = HttpStudioAiProvider(
         endpoint: Uri.parse(MafxAiConfig.endpoint),
         bearerToken: MafxAiConfig.appToken,
       );
+      widget.beforeApply();
       final agent = StudioAiAgent(provider: provider, runtime: widget.runtime);
       final result = await agent.execute(draft.plan, confirmed: true);
-      provider.close();
 
       if (!mounted) return;
       if (result.success) {
@@ -140,6 +139,7 @@ class _StudioAiAssistantSheetState extends State<StudioAiAssistantSheet> {
     } catch (error) {
       if (mounted) setState(() => _error = 'Aiwatarwa ta gaza: $error');
     } finally {
+      provider?.close();
       if (mounted) setState(() => _busy = false);
     }
   }

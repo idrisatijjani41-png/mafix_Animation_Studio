@@ -12,19 +12,43 @@ class StudioItem {
     this.rotation = 0,
     this.motion = 'Idle',
     this.expression = 'Neutral',
+    this.textColor = '#FFFFFF',
+    this.textFontSize = 28,
+    this.textBold = true,
+    this.textOutline = true,
+    this.textAlign = 'center',
+    this.startMs = 0,
+    this.durationMs = 5000,
+    this.sourceStartMs = 0,
+    this.sourceDurationMs = 0,
+    this.visible = true,
+    this.locked = false,
+    this.renderTier = 'Studio',
     List<StudioKeyframe>? keyframes,
   }) : keyframes = keyframes ?? [];
 
   final String id;
   final String name;
-  final String kind; // character, background, prop
-  final String source; // builtin key or local file path
+  final String kind; // character, background, prop, text, video
+  String source; // builtin key, local file path or text content
   double x;
   double y;
   double scale;
   double rotation;
   String motion;
   String expression;
+  String textColor;
+  double textFontSize;
+  bool textBold;
+  bool textOutline;
+  String textAlign;
+  int startMs;
+  int durationMs;
+  int sourceStartMs;
+  int sourceDurationMs;
+  bool visible;
+  bool locked;
+  String renderTier;
   final List<StudioKeyframe> keyframes;
 
   /// Returns the interpolated object pose at [timeMs]. The object's base pose
@@ -87,6 +111,18 @@ class StudioItem {
         'rotation': rotation,
         'motion': motion,
         'expression': expression,
+        'textColor': textColor,
+        'textFontSize': textFontSize,
+        'textBold': textBold,
+        'textOutline': textOutline,
+        'textAlign': textAlign,
+        'startMs': startMs,
+        'durationMs': durationMs,
+        'sourceStartMs': sourceStartMs,
+        'sourceDurationMs': sourceDurationMs,
+        'visible': visible,
+        'locked': locked,
+        'renderTier': renderTier,
         'keyframes': keyframes.map((frame) => frame.toJson()).toList(),
       };
 
@@ -101,23 +137,41 @@ class StudioItem {
         rotation: (json['rotation'] as num?)?.toDouble() ?? 0,
         motion: json['motion'] as String? ?? 'Idle',
         expression: json['expression'] as String? ?? 'Neutral',
+        textColor: json['textColor'] as String? ?? '#FFFFFF',
+        textFontSize: (json['textFontSize'] as num?)?.toDouble() ?? 28,
+        textBold: json['textBold'] as bool? ?? true,
+        textOutline: json['textOutline'] as bool? ?? true,
+        textAlign: json['textAlign'] as String? ?? 'center',
+        startMs: (json['startMs'] as num?)?.toInt() ?? 0,
+        durationMs: (json['durationMs'] as num?)?.toInt() ?? 5000,
+        sourceStartMs: (json['sourceStartMs'] as num?)?.toInt() ?? 0,
+        sourceDurationMs: (json['sourceDurationMs'] as num?)?.toInt() ?? 0,
+        visible: json['visible'] as bool? ?? true,
+        locked: json['locked'] as bool? ?? false,
+        renderTier: const {'Lite', 'Studio', 'Max'}.contains(json['renderTier'])
+            ? json['renderTier'] as String : 'Studio',
         keyframes: (json['keyframes'] as List<dynamic>? ?? []).map((e) => StudioKeyframe.fromJson(e as Map<String, dynamic>)).toList(),
       );
 }
 
 class StudioScene {
-  StudioScene({required this.id, required this.name, this.durationMs = 10000})
+  StudioScene({required this.id, required this.name, this.durationMs = 10000,
+    this.fadeInMs = 0, this.fadeOutMs = 0})
       : items = <StudioItem>[];
 
   final String id;
   String name;
   int durationMs;
+  int fadeInMs;
+  int fadeOutMs;
   List<StudioItem> items;
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'durationMs': durationMs,
+        'fadeInMs': fadeInMs,
+        'fadeOutMs': fadeOutMs,
         'items': items.map((item) => item.toJson()).toList(),
       };
 
@@ -126,6 +180,8 @@ class StudioScene {
       id: json['id'] as String,
       name: json['name'] as String? ?? 'Scene',
       durationMs: (json['durationMs'] as num?)?.toInt() ?? 10000,
+      fadeInMs: (json['fadeInMs'] as num?)?.toInt() ?? 0,
+      fadeOutMs: (json['fadeOutMs'] as num?)?.toInt() ?? 0,
     );
     scene.items = (json['items'] as List<dynamic>? ?? [])
         .map((item) => StudioItem.fromJson(item as Map<String, dynamic>))
@@ -187,6 +243,8 @@ class StudioProject {
       id: '${id}_scene_${DateTime.now().microsecondsSinceEpoch}',
       name: '${source.name} copy',
       durationMs: source.durationMs,
+      fadeInMs: source.fadeInMs,
+      fadeOutMs: source.fadeOutMs,
     );
     copy.items = source.items.map((item) => StudioItem.fromJson(item.toJson())).toList();
     scenes.add(copy);
@@ -278,7 +336,7 @@ class StudioKeyframe {
 
 /// Audio file placed on the project timeline. Paths point to app-private copies.
 class StudioAudioClip {
-  StudioAudioClip({required this.id, required this.name, required this.path, this.startMs = 0, this.durationMs = 0, this.volume = 1.0, this.sourceStartMs = 0});
+  StudioAudioClip({required this.id, required this.name, required this.path, this.startMs = 0, this.durationMs = 0, this.volume = 1.0, this.sourceStartMs = 0, this.speed = 1.0});
   final String id;
   final String name;
   final String path;
@@ -286,10 +344,12 @@ class StudioAudioClip {
   int durationMs;
   double volume;
   int sourceStartMs;
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'path': path, 'startMs': startMs, 'durationMs': durationMs, 'volume': volume, 'sourceStartMs': sourceStartMs};
+  double speed;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'path': path, 'startMs': startMs, 'durationMs': durationMs, 'volume': volume, 'sourceStartMs': sourceStartMs, 'speed': speed};
   factory StudioAudioClip.fromJson(Map<String, dynamic> j) => StudioAudioClip(
     id: j['id'] as String, name: j['name'] as String, path: j['path'] as String,
     startMs: (j['startMs'] as num?)?.toInt() ?? 0, durationMs: (j['durationMs'] as num?)?.toInt() ?? 0,
     volume: (j['volume'] as num?)?.toDouble() ?? 1.0,
-    sourceStartMs: (j['sourceStartMs'] as num?)?.toInt() ?? 0);
+    sourceStartMs: (j['sourceStartMs'] as num?)?.toInt() ?? 0,
+    speed: ((j['speed'] as num?)?.toDouble() ?? 1.0).clamp(.5, 2).toDouble());
 }

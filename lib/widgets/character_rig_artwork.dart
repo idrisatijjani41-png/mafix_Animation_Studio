@@ -10,12 +10,14 @@ class CharacterRigArtwork extends StatelessWidget {
     required this.motion,
     required this.expression,
     required this.phase,
+    this.qualityLevel = 'Studio',
   });
 
   final String source;
   final String motion;
   final String expression;
   final double phase;
+  final String qualityLevel;
 
   @override
   Widget build(BuildContext context) => CustomPaint(
@@ -24,6 +26,7 @@ class CharacterRigArtwork extends StatelessWidget {
           motion: motion,
           expression: expression,
           phase: phase,
+          qualityLevel: qualityLevel,
         ),
         child: const SizedBox.expand(),
       );
@@ -35,18 +38,25 @@ class _CharacterRigPainter extends CustomPainter {
     required this.motion,
     required this.expression,
     required this.phase,
+    required this.qualityLevel,
   });
 
   final String source;
   final String motion;
   final String expression;
   final double phase;
+  final String qualityLevel;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final w = size.width;
     final h = size.height;
+    if (source.startsWith('animal_') || source.startsWith('bird_') ||
+        source.startsWith('creature_')) {
+      _paintNonHuman(canvas, size);
+      return;
+    }
     final female = source == 'char_woman';
     final skin = female ? const Color(0xFFB96F4D) : const Color(0xFF925A40);
     final hair = female ? const Color(0xFF29212A) : const Color(0xFF272B32);
@@ -152,41 +162,125 @@ class _CharacterRigPainter extends CustomPainter {
       canvas.drawPath(fringe, fill);
     }
 
-    // Eyes and eyebrows.
-    final eyeY = -67.0;
-    final eyePaint = Paint()..color = const Color(0xFF241F20);
-    if (surprised) {
-      canvas.drawOval(Rect.fromCenter(center: Offset(-8, eyeY), width: 5, height: 8), eyePaint);
-      canvas.drawOval(Rect.fromCenter(center: Offset(8, eyeY), width: 5, height: 8), eyePaint);
-    } else {
-      canvas.drawCircle(Offset(-8, eyeY), 2.2, eyePaint);
-      canvas.drawCircle(Offset(8, eyeY), 2.2, eyePaint);
-    }
-    final brow = Paint()..color = hair..strokeWidth = 2.3..strokeCap = StrokeCap.round;
-    canvas.drawLine(Offset(-13, angry ? -77 : -74), Offset(-4, angry ? -73 : -75), brow);
-    canvas.drawLine(Offset(4, angry ? -73 : -75), Offset(13, angry ? -77 : -74), brow);
+    if (qualityLevel != 'Lite') {
+      // Eyes and eyebrows.
+      final eyeY = -67.0;
+      final eyePaint = Paint()..color = const Color(0xFF241F20);
+      if (surprised) {
+        canvas.drawOval(Rect.fromCenter(center: Offset(-8, eyeY), width: 5, height: 8), eyePaint);
+        canvas.drawOval(Rect.fromCenter(center: Offset(8, eyeY), width: 5, height: 8), eyePaint);
+      } else {
+        canvas.drawCircle(Offset(-8, eyeY), 2.2, eyePaint);
+        canvas.drawCircle(Offset(8, eyeY), 2.2, eyePaint);
+      }
+      final brow = Paint()..color = hair..strokeWidth = 2.3..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(-13, angry ? -77 : -74), Offset(-4, angry ? -73 : -75), brow);
+      canvas.drawLine(Offset(4, angry ? -73 : -75), Offset(13, angry ? -77 : -74), brow);
 
-    // Mouth expression / simple talking flap.
-    final mouth = Paint()..color = const Color(0xFF542B2A)..style = PaintingStyle.stroke..strokeWidth = 2.2..strokeCap = StrokeCap.round;
-    if (talk) {
-      final open = 3.0 + (math.sin(phase * math.pi * 8).abs() * 5);
-      canvas.drawOval(Rect.fromCenter(center: const Offset(0, -54), width: 8, height: open), Paint()..color = const Color(0xFF542B2A));
-    } else if (sad) {
-      final path = Path()..moveTo(-6, -51)..quadraticBezierTo(0, -58, 6, -51);
-      canvas.drawPath(path, mouth);
-    } else if (smile) {
-      final path = Path()..moveTo(-7, -57)..quadraticBezierTo(0, -47, 7, -57);
-      canvas.drawPath(path, mouth);
-    } else if (surprised) {
-      canvas.drawOval(Rect.fromCenter(center: const Offset(0, -54), width: 7, height: 10), Paint()..color = const Color(0xFF542B2A));
-    } else {
-      canvas.drawLine(const Offset(-4, -54), const Offset(4, -54), mouth);
-    }
+      // Mouth expression / simple talking flap.
+      final mouth = Paint()..color = const Color(0xFF542B2A)..style = PaintingStyle.stroke..strokeWidth = 2.2..strokeCap = StrokeCap.round;
+      if (talk) {
+        final open = 3.0 + (math.sin(phase * math.pi * 8).abs() * 5);
+        canvas.drawOval(Rect.fromCenter(center: const Offset(0, -54), width: 8, height: open), Paint()..color = const Color(0xFF542B2A));
+      } else if (sad) {
+        final path = Path()..moveTo(-6, -51)..quadraticBezierTo(0, -58, 6, -51);
+        canvas.drawPath(path, mouth);
+      } else if (smile) {
+        final path = Path()..moveTo(-7, -57)..quadraticBezierTo(0, -47, 7, -57);
+        canvas.drawPath(path, mouth);
+      } else if (surprised) {
+        canvas.drawOval(Rect.fromCenter(center: const Offset(0, -54), width: 7, height: 10), Paint()..color = const Color(0xFF542B2A));
+      } else {
+        canvas.drawLine(const Offset(-4, -54), const Offset(4, -54), mouth);
+      }
 
-    // Tears for the cry preset.
-    if (motion == 'Cry' || expression == 'Sad') {
-      final tear = Paint()..color = const Color(0xFF64B5E8);
-      canvas.drawOval(Rect.fromCenter(center: Offset(-9, -55 + (phase * 10 % 8)), width: 3, height: 7), tear);
+      // Tears for the cry preset.
+      if (motion == 'Cry' || expression == 'Sad') {
+        final tear = Paint()..color = const Color(0xFF64B5E8);
+        canvas.drawOval(Rect.fromCenter(center: Offset(-9, -55 + (phase * 10 % 8)), width: 3, height: 7), tear);
+      }
+    }
+    if (qualityLevel == 'Max') {
+      final detail = Paint()
+        ..color = Colors.white.withValues(alpha: .5)
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(const Offset(-12, 12), const Offset(12, 12), detail);
+      canvas.drawCircle(const Offset(0, 27), 2, detail);
+      canvas.drawCircle(const Offset(0, 38), 2, detail);
+      canvas.drawCircle(const Offset(0, 49), 2, detail);
+    }
+    canvas.restore();
+  }
+
+  void _paintNonHuman(Canvas canvas, Size size) {
+    final scale = math.min(size.width, size.height) / 180;
+    canvas.save();
+    canvas.translate(size.width / 2, size.height * .52);
+    canvas.scale(scale);
+    final fill = Paint()..isAntiAlias = true;
+    final stroke = Paint()
+      ..color = const Color(0xFF25232A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    final eye = Paint()..color = const Color(0xFF171717);
+
+    if (source.startsWith('animal_')) {
+      final cat = source == 'animal_cat';
+      final coat = cat ? const Color(0xFFDBA65E) : const Color(0xFFB97848);
+      fill.color = coat;
+      canvas.drawOval(const Rect.fromLTWH(-42, -8, 84, 64), fill);
+      canvas.drawCircle(const Offset(0, -35), 31, fill);
+      final ears = Path()
+        ..moveTo(-25, -52)..lineTo(-35, -83)..lineTo(-8, -62)..close()
+        ..moveTo(25, -52)..lineTo(35, -83)..lineTo(8, -62)..close();
+      canvas.drawPath(ears, fill);
+      canvas.drawPath(ears, stroke);
+      fill.color = const Color(0xFFFFD8C4);
+      canvas.drawCircle(const Offset(-12, -34), 3, eye);
+      canvas.drawCircle(const Offset(12, -34), 3, eye);
+      canvas.drawCircle(const Offset(0, -22), 4, fill);
+      fill.color = coat;
+      for (final x in [-25.0, 25.0]) {
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x - 7, 34, 14, 35), const Radius.circular(6)), fill);
+      }
+      final tail = Path()..moveTo(38, 12)..cubicTo(70, 5, 65, -35, 48, -30);
+      canvas.drawPath(tail, stroke);
+    } else if (source.startsWith('bird_')) {
+      fill.color = source == 'bird_parrot'
+          ? const Color(0xFF18A66A)
+          : const Color(0xFF65717D);
+      canvas.drawOval(const Rect.fromLTWH(-30, -20, 60, 76), fill);
+      canvas.drawCircle(const Offset(0, -43), 25, fill);
+      final wing = Path()..moveTo(-20, -5)..quadraticBezierTo(-65, -5, -52, 30)..quadraticBezierTo(-20, 27, -12, 10)..close();
+      canvas.drawPath(wing, fill);
+      canvas.drawPath(wing, stroke);
+      final beak = Path()..moveTo(20, -43)..lineTo(43, -35)..lineTo(20, -26)..close();
+      fill.color = const Color(0xFFFFB52E);
+      canvas.drawPath(beak, fill);
+      canvas.drawCircle(const Offset(8, -48), 3, eye);
+      fill.color = const Color(0xFFFFB52E);
+      canvas.drawLine(const Offset(-8, 54), const Offset(-8, 70), stroke);
+      canvas.drawLine(const Offset(8, 54), const Offset(8, 70), stroke);
+    } else {
+      final robot = source == 'creature_robot';
+      fill.color = robot ? const Color(0xFF8D9AA8) : const Color(0xFF6E9B65);
+      canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-36, -78, 72, 64), const Radius.circular(18)), fill);
+      canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-40, -8, 80, 72), const Radius.circular(18)), fill);
+      canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-36, -78, 72, 64), const Radius.circular(18)), stroke);
+      canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-40, -8, 80, 72), const Radius.circular(18)), stroke);
+      fill.color = robot ? const Color(0xFF52D8E8) : const Color(0xFFFFE16A);
+      canvas.drawCircle(const Offset(-14, -48), 7, fill);
+      canvas.drawCircle(const Offset(14, -48), 7, fill);
+      canvas.drawLine(const Offset(-12, -24), const Offset(12, -24), stroke);
+      canvas.drawLine(const Offset(-23, 64), const Offset(-30, 82), stroke);
+      canvas.drawLine(const Offset(23, 64), const Offset(30, 82), stroke);
+    }
+    if (qualityLevel == 'Max') {
+      final highlight = Paint()..color = Colors.white.withValues(alpha: .45);
+      canvas.drawCircle(const Offset(-10, -60), 3, highlight);
+      canvas.drawCircle(const Offset(10, -60), 3, highlight);
     }
     canvas.restore();
   }
@@ -194,5 +288,6 @@ class _CharacterRigPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CharacterRigPainter oldDelegate) =>
       oldDelegate.source != source || oldDelegate.motion != motion ||
-      oldDelegate.expression != expression || oldDelegate.phase != phase;
+      oldDelegate.expression != expression || oldDelegate.phase != phase ||
+      oldDelegate.qualityLevel != qualityLevel;
 }

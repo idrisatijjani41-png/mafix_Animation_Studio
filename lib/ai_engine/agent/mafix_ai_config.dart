@@ -1,11 +1,13 @@
-/// MAFIX AI connection settings.
+/// MAFIX AI Agent connection settings.
 ///
-/// After deploying the Cloudflare Worker, replace both placeholders.
-/// Keep this app private: the app token is embedded in the APK and can be
-/// extracted. It is a basic personal-app gate, not strong user authentication.
+/// The Worker URL is the verified workers.dev address for the deployed
+/// mafix-animation-ai-agent Worker. Replace appToken with a NEW secret after
+/// rotating APP_TOKEN in Cloudflare. Never reuse a token exposed in chat.
 class MafxAiConfig {
-  static const endpoint = 'https://YOUR-WORKER-NAME.YOUR-SUBDOMAIN.workers.dev';
-  static const appToken = 'REPLACE_WITH_THE_SAME_RANDOM_TOKEN_AS_WORKER_SECRET';
+  static const endpoint =
+      'https://mafix-animation-ai-agent.idrisatijjani41.workers.dev';
+  static const appToken = 'REPLACE_WITH_NEW_APP_TOKEN';
+
   static bool get isConfigured =>
       endpoint.startsWith('https://') &&
       !endpoint.contains('YOUR-WORKER-NAME') &&

@@ -2789,6 +2789,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
       }
 
       frames = await _videoExporter.createFrameDirectory();
+      await _videoExporter.begin();
 
       const fps = 24;
       final framesPerScene = scenesToExport
@@ -2829,24 +2830,31 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
           throw StateError('Canvas capture surface is unavailable.');
         }
         final image = await current.toImage(pixelRatio: pixelRatio);
+        final sourceWidth = image.width;
+        final sourceHeight = image.height;
         ByteData? bytes;
         try {
-          bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
         } finally {
           image.dispose();
         }
         if (bytes == null) {
           throw StateError('Could not capture animation frame ${exportedFrames + 1}.');
         }
-        final frame = File(
-          '${frames.path}/frame_${(exportedFrames + 1).toString().padLeft(6, '0')}.png',
+        await _videoExporter.addFrame(
+          directory: frames,
+          rgba: bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+          sourceWidth: sourceWidth,
+          sourceHeight: sourceHeight,
+          width: outputWidth,
+          height: outputHeight,
+          fps: fps,
         );
-        await frame.writeAsBytes(bytes.buffer.asUint8List(), flush: false);
           exportedFrames++;
           if (exportedFrames % 3 == 0 || exportedFrames == frameCount) {
             if (mounted) {
               setState(() {
-                _exportProgress = (exportedFrames / frameCount) * 0.8;
+                _exportProgress = (exportedFrames / frameCount) * 0.9;
               });
             }
           }
@@ -2855,7 +2863,7 @@ class _StudioEditorScreenState extends State<StudioEditorScreen>
 
       if (mounted) {
         setState(() {
-          _exportProgress = 0.9;
+          _exportProgress = 0.95;
         });
       }
 

@@ -1,18 +1,30 @@
-# Phase 3 — Timeline, keyframes, effects and audio editing
+# Phase 3 — Timeline, keyframes, effects and editing
 
-## Existing object animation timeline
-- Scene playhead and playback preview.
-- Per-object keyframe snapshots, linear interpolation of position/scale/rotation, motion/expression changes, keyframe markers and deletion.
+## Animation and scene timeline
+- Scene playhead, preview playback, independent scene duration (1–120 seconds), keyframes, interpolation and motion-path guide.
+- Video and visual layers on V1–V4, BG and Text rows. Rows support selection, visibility, lock/unlock, multi-select deletion and timeline zoom.
+- Text/subtitle overlays with content, HEX color, font size, bold, outline, alignment, start time and duration.
+- Per-scene fade-in and fade-out transitions, visible in preview and included in frame-capture export.
+- Imported video clips persist with timeline start, source in-point and duration. They can be trimmed, moved through timing controls, split at the playhead and played at 0.1×–4×. The video source is copied to app-private storage.
 
-## Integrated Phase 3 editing
-- Visual effects preview: opacity, blur, brightness, horizontal/vertical flip and rotation. The stage capture path used for MP4 export includes these effects.
-- Audio clip move, source trim, duration trim, split-at-playhead and volume controls.
-- MP4 audio composition applies source in-point, timeline offset, clip duration and volume for each track before mixing.
-- Timeline document validation and immutable move/trim/split/volume operations.
-- Effects and timeline extension data are persisted separately from legacy project JSON.
+## Visual effects
+- Position X/Y, uniform scale, independent Scale X/Y, opacity, blur, brightness, horizontal/vertical flip and rotation.
+- Color grading: saturation, contrast, temperature and tint.
+- Crop width/height, drop shadow with opacity/blur/X/Y offset, circle/oval and rounded-rectangle masks.
+- Chroma key for uploaded image layers with HEX key color, similarity threshold, edge smoothness and spill suppression. It produces transparent PNG data for preview/export; built-in vector characters and video files are not chroma-keyed.
+- Effects are stored in the project sidecar and can be changed through the AI command runtime.
 
-## Limitations
-- Chroma-key and rim-light are represented in metadata but not rendered.
-- Per-clip speed changes are not rendered.
-- Natural-language AI plan generation needs a configured free provider implementation.
-- Flutter/Dart analysis, automated Flutter tests, Android build and device verification were not run in this environment because the SDK/toolchain is unavailable.
+## Audio and video timeline
+- Audio clips support move, source trim, duration trim, split-at-playhead, volume and 0.5×–2× speed.
+- When imported video contains an audio stream, it is extracted to a separate audio clip; trim and split operations keep the video/audio source offsets aligned.
+- MP4 export captures video-player frames and stage layers, then mixes editable audio tracks.
+
+## AI Agent commands
+- Scene creation/selection/duration/transitions; object move/transform/quality/state/layer order; visual effects and crop; video clip timing; keyframes/motion/expression; text/subtitle creation/editing; audio add/update/split/remove; timeline seek.
+- Commands are validated and applied transactionally after the user reviews the plan.
+
+## Limitations and verification
+- Chroma key is image-only. Imported video uses Android video decoder frame seeking; frame-accurate export and device performance require real-device verification.
+- Animal, bird and creature starter artwork is procedural and does not yet have the human rig's full motion/expression system.
+- Waveform editing, export cancellation and phoneme-level lip sync are not included.
+- Flutter/Dart analysis, automated tests, APK build and device verification have not been run in this environment.

@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 if ! command -v flutter >/dev/null 2>&1; then
-  echo "Flutter SDK is required. Install Flutter stable (3.41 or later) and Android SDK." >&2
+  echo "Flutter SDK is required. Install Flutter stable (3.44 or later) and Android SDK." >&2
   exit 1
 fi
 if ! command -v java >/dev/null 2>&1; then

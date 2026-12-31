@@ -2,54 +2,73 @@
   "project": "MAFIX Animation Studio",
   "package": "mafix_animation_studio",
   "phase": "2+3",
-  "status": "integrated_into_flutter_editor_source",
+  "status": "editor_integrated_source_ready_for_build_verification",
   "github_modified": false,
   "flutter_analyze_run": false,
   "flutter_test_run": false,
   "android_build_run": false,
   "phase2_source_archive": "MAFIX_AI_Animation_Foundation_Phase2_Combined.zip",
   "phase3_added_or_updated": [
+    "lib/ai_engine/PHASE3_README_HAUSA.md",
+    "lib/ai_engine/commands/catalog.dart",
+    "lib/ai_engine/commands/validator.dart",
+    "lib/ai_engine/integration/command_preview.dart",
     "lib/ai_engine/render/effects_renderer.dart",
     "lib/ai_engine/timeline/timeline_editing_engine.dart",
-    "lib/ai_engine/timeline/timeline_validator.dart",
     "lib/ai_engine/timeline/timeline_extension_service.dart",
-    "lib/ai_engine/PHASE3_README_HAUSA.md"
+    "lib/ai_engine/timeline/timeline_validator.dart",
+    "lib/models/studio_project.dart",
+    "lib/screens/studio_editor_screen.dart",
+    "lib/services/chroma_key_processor.dart",
+    "lib/services/video_export_service.dart",
+    "lib/widgets/chroma_key_artwork.dart",
+    "lib/widgets/downloaded_video_preview.dart",
+    "lib/widgets/text_overlay_artwork.dart"
   ],
   "phase2_files_updated": [
-    "lib/ai_engine/extension/visual_effects.dart",
-    "lib/ai_engine/integration/project_command_runtime.dart",
     "lib/ai_engine/commands/validator.dart",
-    "lib/ai_engine/integration/command_preview.dart"
+    "lib/ai_engine/extension/visual_effects.dart",
+    "lib/ai_engine/integration/command_preview.dart",
+    "lib/ai_engine/integration/project_command_runtime.dart",
+    "lib/screens/home_screen.dart",
+    "pubspec.yaml",
+    "test/ai_command_runtime_test.dart",
+    "test/ai_timeline_test.dart",
+    "test/studio_project_test.dart"
   ],
   "notes": [
-    "Contains all original Phase 2 files plus Phase 3 files and compatible updates.",
-    "VisualEffects.rotation defaults to 0, preserving compatibility with old JSON.",
-    "Timeline metadata persists through the existing sidecar extension store.",
-    "EffectsRenderer is a preview widget compositor; export integration remains a separate editor/export task.",
-    "No GitHub repository files were modified.",
-    "Flutter/Dart SDK was unavailable; no analyzer, test or Android build claim is made."
+    "This is the source-only integration package for Phase 2, Phase 3 and editor integration. It does not include the full repository.",
+    "Visual effects are persisted in the sidecar and rendered by the same widget compositor used for preview and MP4 frame capture.",
+    "The timeline sidecar contains BG, V1-V4, Text and Audio tracks.",
+    "Imported video clips persist timeline start, source in-point and duration; they can be trimmed and split, and their audio is extracted when present.",
+    "The app requires the user's private Worker token at first launch; token storage uses Android secure storage and no token is hard-coded.",
+    "No GitHub repository files or Cloudflare Worker settings were modified.",
+    "Flutter/Dart SDK was unavailable; analyzer, automated tests, APK build and device verification were not run."
   ],
   "editor_integrations": [
-    "Per-object visual effects are rendered in the stage and therefore included in captured export frames.",
-    "Visual effects persist in the backward-compatible per-project AI extension sidecar.",
-    "Audio timeline move/trim/split/volume edits map to the existing StudioAudioClip project model.",
-    "MP4 export applies audio source in-point, timeline delay, duration and volume before mixing.",
-    "Existing keyframe editor and StudioProject models remain in place."
+    "EffectsRenderer is used by preview and MP4 frame capture for supported visual effects.",
+    "Visual effect metadata persists in the per-project AI extension sidecar.",
+    "Timeline sidecar contains BG, V1-V4, Text and Audio tracks.",
+    "Imported video clips persist with timeline start, source in-point and duration; they can be trimmed and split at the playhead.",
+    "Video audio streams are extracted to editable audio clips when present.",
+    "Audio timeline move/trim/split/volume/speed edits map to StudioAudioClip.",
+    "AI runtime supports visual effects, crop, video timing, text/subtitle, layer state, scene transitions and audio commands.",
+    "Local file paths are redacted from AI project context."
   ],
   "verification": {
-    "relative_dart_imports": "passed",
-    "dart_delimiter_scan": "passed",
-    "pubspec_yaml": "passed",
-    "android_xml": "passed",
-    "build_script_shell_syntax": "passed",
-    "flutter_analyze": "not_run_flutter_sdk_unavailable",
-    "flutter_test": "not_run_flutter_sdk_unavailable",
-    "android_release_build": "not_run_flutter_sdk_unavailable",
+    "source_delimiter_scan": "passed",
+    "relative_dart_imports": "not_verified_in_this_pass",
+    "pubspec_yaml": "not_verified_in_this_pass",
+    "flutter_analyze": "not_run_sdk_unavailable",
+    "flutter_test": "not_run_sdk_unavailable",
+    "android_release_build": "not_run_sdk_unavailable",
     "device_test": "not_run"
   },
   "limitations": [
-    "StudioAiProvider remains an interface; natural-language AI generation needs an explicitly configured free provider endpoint.",
-    "Chroma-key and rim-light metadata are not currently rendered by the widget compositor.",
-    "Per-clip audio speed changes are not currently rendered."
+    "Chroma key processes uploaded image files only, not built-in vector character artwork or video.",
+    "Imported video frame seeking depends on Android decoder behavior and needs device verification.",
+    "Waveform editing, export cancellation and phoneme-level lip sync are not included.",
+    "Live Cloudflare Worker secret/authorization/response is not verified.",
+    "Flutter/Dart analyze, tests, APK build and device test were not run in this environment."
   ]
 }

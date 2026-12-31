@@ -27,6 +27,7 @@ class VideoExportService {
     List<double> audioVolumes = const [],
     List<int> audioSourceOffsetsMs = const [],
     List<int> audioDurationsMs = const [],
+    List<double> audioSpeeds = const [],
   }) async {
     if (frameCount < 1) throw ArgumentError.value(frameCount, 'frameCount');
     if (width < 2 || height < 2 || fps < 1) {
@@ -45,6 +46,7 @@ class VideoExportService {
     final validVolumes = <double>[];
     final validSourceOffsets = <int>[];
     final validDurations = <int>[];
+    final validSpeeds = <double>[];
     for (var i = 0; i < audioPaths.length; i++) {
       if (!await File(audioPaths[i]).exists()) continue;
       validAudioPaths.add(audioPaths[i]);
@@ -59,6 +61,7 @@ class VideoExportService {
           : 0);
       final requestedDuration = i < audioDurationsMs.length ? audioDurationsMs[i] : 0;
       validDurations.add(requestedDuration > 0 ? requestedDuration : (duration * 1000).round());
+      validSpeeds.add(i < audioSpeeds.length ? audioSpeeds[i].clamp(.5, 2).toDouble() : 1.0);
     }
     final args = <String>[
       '-y',
@@ -86,11 +89,12 @@ class VideoExportService {
       for (var i = 0; i < validAudioPaths.length; i++) {
         final label = 'audio$i';
         final sourceStart = (validSourceOffsets[i] / 1000).toStringAsFixed(3);
-        final clipDuration = (validDurations[i] / 1000).toStringAsFixed(3);
+        final speed = validSpeeds[i];
+        final sourceDuration = (validDurations[i] / 1000 * speed).toStringAsFixed(3);
         final delay = validOffsets[i].clamp(0, (duration * 1000).round());
         filters.add(
-          '[${i + 1}:a]atrim=start=$sourceStart:duration=$clipDuration,'
-          'asetpts=PTS-STARTPTS,adelay=$delay|$delay,'
+          '[${i + 1}:a]atrim=start=$sourceStart:duration=$sourceDuration,'
+          'asetpts=PTS-STARTPTS,atempo=${speed.toStringAsFixed(3)},adelay=$delay|$delay,'
           'volume=${validVolumes[i].toStringAsFixed(3)}[$label]',
         );
         mixInputs.add('[$label]');

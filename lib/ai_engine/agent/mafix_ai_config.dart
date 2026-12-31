@@ -6,7 +6,7 @@
 class MafxAiConfig {
   static const endpoint =
       'https://mafix-animation-ai-agent.idrisatijjani41.workers.dev';
-  static const appToken = 'REPLACE_WITH_NEW_APP_TOKEN';
+  static const appToken = '52285878e2f72e53f1f0392679c77e0854741c2dbf1e550c307807080ec221d3';
 
   static bool get isConfigured =>
       endpoint.startsWith('https://') &&

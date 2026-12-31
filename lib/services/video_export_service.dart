@@ -1,11 +1,12 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ffmpeg_kit_flutter_new_full/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_full/return_code.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Encodes numbered PNG frames to MP4. Only one captured frame is held in
-/// memory by the editor at a time, which is important on 4 GB Android phones.
+/// Encodes raw frames to MP4 in short segments, then joins them and adds audio.
+/// This avoids PNG compression and keeps temporary storage small on 4 GB phones.
 class VideoExportService {
   Future<Directory> createFrameDirectory() async {
     final root = await getTemporaryDirectory();
@@ -14,6 +15,86 @@ class VideoExportService {
     );
     await directory.create(recursive: true);
     return directory;
+  }
+
+  /// Frames per segment. Raw frames of only one segment are on disk at a time.
+  static const int segmentFrames = 48;
+
+  final List<String> _segments = [];
+  RandomAccessFile? _raw;
+  int _rawFrames = 0;
+  int _rawWidth = 0;
+  int _rawHeight = 0;
+  String? _codec;
+
+  /// Call once before the first frame of every export.
+  Future<void> begin() async {
+    await _raw?.close();
+    _raw = null;
+    _rawFrames = 0;
+    _codec = null;
+    _segments.clear();
+  }
+
+  /// Adds one raw RGBA frame. Encodes a segment when enough frames are ready.
+  Future<void> addFrame({
+    required Directory directory,
+    required Uint8List rgba,
+    required int sourceWidth,
+    required int sourceHeight,
+    required int width,
+    required int height,
+    required int fps,
+  }) async {
+    if (_raw != null &&
+        (sourceWidth != _rawWidth || sourceHeight != _rawHeight)) {
+      await _flush(directory, width, height, fps);
+    }
+    _raw ??= await File('${directory.path}/segment.rgba')
+        .open(mode: FileMode.write);
+    _rawWidth = sourceWidth;
+    _rawHeight = sourceHeight;
+    await _raw!.writeFrom(rgba);
+    _rawFrames++;
+    if (_rawFrames >= segmentFrames) {
+      await _flush(directory, width, height, fps);
+    }
+  }
+
+  Future<void> _flush(Directory directory, int width, int height, int fps) async {
+    if (_raw == null) return;
+    await _raw!.close();
+    _raw = null;
+    final input = File('${directory.path}/segment.rgba');
+    final name = 'segment_${_segments.length.toString().padLeft(6, '0')}.mp4';
+    final output = '${directory.path}/$name';
+    var logs = '';
+    // The first segment picks the encoder; all later segments must match it.
+    final codecs =
+        _codec == null ? const ['h264_mediacodec', 'mpeg4'] : [_codec!];
+    for (final codec in codecs) {
+      final session = await FFmpegKit.executeWithArguments([
+        '-y', '-hide_banner', '-loglevel', 'error',
+        '-f', 'rawvideo', '-pix_fmt', 'rgba',
+        '-s', '${_rawWidth}x$_rawHeight',
+        '-framerate', '$fps',
+        '-i', input.path,
+        '-vf', 'scale=$width:$height:flags=bilinear,setsar=1',
+        '-pix_fmt', 'yuv420p',
+        '-c:v', codec,
+        '-b:v', width >= 1080 && height >= 1080 ? '6M' : '3M',
+        '-an', output,
+      ]);
+      if (ReturnCode.isSuccess(await session.getReturnCode())) {
+        _codec = codec;
+        _segments.add(name);
+        _rawFrames = 0;
+        await input.delete();
+        return;
+      }
+      logs = '$logs\n$codec: ${await session.getAllLogsAsString()}';
+    }
+    throw StateError('Video segment encoding failed. $logs');
   }
 
   Future<File> encodeMp4({
@@ -29,6 +110,8 @@ class VideoExportService {
     List<int> audioDurationsMs = const [],
     List<double> audioSpeeds = const [],
   }) async {
+    await _flush(framesDirectory, width, height, fps);
+    if (_segments.isEmpty) throw StateError('No video frames were captured.');
     if (frameCount < 1) throw ArgumentError.value(frameCount, 'frameCount');
     if (width < 2 || height < 2 || fps < 1) {
       throw ArgumentError('Invalid export dimensions or frame rate.');
@@ -63,26 +146,23 @@ class VideoExportService {
       validDurations.add(requestedDuration > 0 ? requestedDuration : (duration * 1000).round());
       validSpeeds.add(i < audioSpeeds.length ? audioSpeeds[i].clamp(.5, 2).toDouble() : 1.0);
     }
+    final list = File('${framesDirectory.path}/segments.txt');
+    await list.writeAsString(
+      _segments.map((name) => "file '$name'").join('\n'),
+    );
     final args = <String>[
       '-y',
       '-hide_banner',
       '-loglevel', 'error',
-      '-framerate', '$fps',
-      '-i', '${framesDirectory.path}/frame_%06d.png',
+      '-f', 'concat',
+      '-safe', '0',
+      '-i', list.path,
     ];
     for (var i = 0; i < validAudioPaths.length; i++) {
       args.addAll(['-i', validAudioPaths[i]]);
     }
-    args.addAll([
-      '-t', duration.toStringAsFixed(3),
-      '-vf', 'scale=$width:$height:flags=lanczos,setsar=1',
-      '-pix_fmt', 'yuv420p',
-      // Android's MediaCodec encoder avoids bundling GPL x264. The Full
-      // FFmpegKit package intentionally excludes GPL codecs.
-      '-c:v', 'h264_mediacodec',
-      '-b:v', width >= 1080 ? '6M' : '3M',
-      '-r', '$fps',
-    ]);
+    // Segments are already encoded, so the video is copied, not re-encoded.
+    args.addAll(['-t', duration.toStringAsFixed(3), '-c:v', 'copy']);
     if (validAudioPaths.isNotEmpty) {
       final filters = <String>[];
       final mixInputs = <String>[];
@@ -120,27 +200,11 @@ class VideoExportService {
     }
     args.addAll(['-movflags', '+faststart', output.path]);
 
-    var session = await FFmpegKit.executeWithArguments(args);
-    var code = await session.getReturnCode();
-    String? hardwareLogs;
-    if (!ReturnCode.isSuccess(code)) {
-      hardwareLogs = await session.getAllLogsAsString();
-      // Some Android vendors expose no usable H.264 MediaCodec encoder. Retry
-      // with FFmpeg's built-in MPEG-4 Part 2 encoder so export can still finish.
-      if (await output.exists()) await output.delete();
-      final fallbackArgs = [...args];
-      final encoderIndex = fallbackArgs.indexOf('h264_mediacodec');
-      if (encoderIndex >= 0) fallbackArgs[encoderIndex] = 'mpeg4';
-      session = await FFmpegKit.executeWithArguments(fallbackArgs);
-      code = await session.getReturnCode();
-    }
-    if (!ReturnCode.isSuccess(code)) {
+    final session = await FFmpegKit.executeWithArguments(args);
+    if (!ReturnCode.isSuccess(await session.getReturnCode())) {
       final logs = await session.getAllLogsAsString();
-      throw StateError(
-        'MP4 encoding failed with both Android H.264 and MPEG-4 fallback. '
-        'Hardware log: ${hardwareLogs ?? 'not available'}. '
-        'Fallback log: ${logs ?? 'not available'}.',
-      );
+      if (await output.exists()) await output.delete();
+      throw StateError('MP4 joining or audio mixing failed. $logs');
     }
     if (!await output.exists() || await output.length() == 0) {
       throw StateError('MP4 encoder completed without creating a valid file.');

@@ -1,7 +1,15 @@
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
-/// A procedural 2D starter rig for MAFIX's built-in characters.
+class _P3 {
+  const _P3(this.x, this.y, this.z);
+  final double x;
+  final double y;
+  final double z;
+  _P3 operator +(_P3 o) => _P3(x + o.x, y + o.y, z + o.z);
+}
+
+/// A procedural starter rig for MAFIX's built-in characters.
 /// Imported single-layer images are intentionally not auto-rigged.
 class CharacterRigArtwork extends StatelessWidget {
   const CharacterRigArtwork({
@@ -50,165 +58,200 @@ class _CharacterRigPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final w = size.width;
-    final h = size.height;
     if (source.startsWith('animal_') || source.startsWith('bird_') ||
         source.startsWith('creature_')) {
       _paintNonHuman(canvas, size);
       return;
     }
+    _paintHuman3D(canvas, size);
+  }
+
+  /// A lightweight 3D mannequin: joints live in x/y/z, are turned and
+  /// projected with perspective, then drawn back to front. It is painted on
+  /// the normal canvas so MP4 export captures it.
+  void _paintHuman3D(Canvas canvas, Size size) {
     final female = source == 'char_woman';
     final skin = female ? const Color(0xFFB96F4D) : const Color(0xFF925A40);
-    final hair = female ? const Color(0xFF29212A) : const Color(0xFF272B32);
-    final clothes = female ? const Color(0xFFDB9D3D) : const Color(0xFF277D83);
-    final line = Paint()
-      ..color = const Color(0xFF25232A)
-      ..strokeWidth = math.max(2.0, w * .025)
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final fill = Paint()..isAntiAlias = true;
+    const hair = Color(0xFF29232B);
+    final shirt = female ? const Color(0xFFDB9D3D) : const Color(0xFF277D83);
+    final pants = female ? const Color(0xFF8A4F7D) : const Color(0xFF34495E);
+    const shoe = Color(0xFF22242A);
 
-    final moving = motion == 'Walk' || motion == 'Run';
-    final speed = motion == 'Run' ? 2.8 : 1.65;
-    final swing = moving ? math.sin(phase * math.pi * 2 * speed) : 0.0;
-    final bob = moving ? math.cos(phase * math.pi * 4 * speed).abs() * (motion == 'Run' ? .035 : .018) : 0.0;
-    final talk = motion == 'Talk' || motion == 'Laugh';
-    final sit = motion == 'Sit';
-    final angry = expression == 'Angry';
-    final sad = expression == 'Sad' || motion == 'Cry';
-    final surprised = expression == 'Surprised';
-    final smile = expression == 'Happy' || motion == 'Laugh';
+    final walking = motion == 'Walk';
+    final running = motion == 'Run';
+    final moving = walking || running;
+    final sitting = motion == 'Sit';
+    final talking = motion == 'Talk' || motion == 'Laugh';
+    final t = phase * math.pi * 2 * (running ? 2 : 1);
+    final yaw = moving ? 1.05 : (sitting ? .8 : .4);
+
+    var lift = 0.0;
+    var crouch = 0.0;
+    var air = 0.0;
+    if (motion == 'Jump') {
+      if (phase < .25) {
+        crouch = math.sin(phase / .25 * math.pi);
+      } else {
+        air = math.sin((phase - .25) / .75 * math.pi);
+        lift = air * 34;
+      }
+    }
+
+    const hipY = 18.0;
+    final legs = <List<_P3>>[];
+    final arms = <List<_P3>>[];
+    for (final side in const [-1.0, 1.0]) {
+      final step = t + (side > 0 ? math.pi : 0);
+      var thigh = 0.0;
+      var knee = 0.0;
+      var shoulder = .08;
+      var elbow = .15;
+      if (moving) {
+        thigh = math.sin(step) * (running ? .85 : .5);
+        knee = math.max(0.0, math.cos(step)) * (running ? 1.5 : .8);
+        shoulder = -math.sin(step) * (running ? .9 : .45);
+        elbow = running ? 1.4 : .35;
+      } else if (sitting) {
+        thigh = 1.5;
+        knee = 1.5;
+        shoulder = .45;
+        elbow = .8;
+      } else if (motion == 'Jump') {
+        thigh = crouch * .8 + air * .5;
+        knee = crouch * 1.5 + air * 1.0;
+        shoulder = -crouch * .6 + air * 2.7;
+        elbow = .2;
+      } else if (talking) {
+        shoulder = .3 + math.sin(t + side) * .2;
+        elbow = 1.2 + math.sin(t * 2 + side) * .4;
+      }
+      final hip = _P3(side * 9, hipY, 0);
+      final kneeAt = hip + _P3(side, math.cos(thigh) * 31, math.sin(thigh) * 31);
+      final foot = kneeAt +
+          _P3(0, math.cos(thigh - knee) * 31, math.sin(thigh - knee) * 31);
+      legs.add([hip, kneeAt, foot]);
+
+      final top = _P3(side * 17, hipY - 39, 0);
+      final elbowAt = top +
+          _P3(side * 5, math.cos(shoulder) * 22, math.sin(shoulder) * 22);
+      final hand = elbowAt +
+          _P3(side, math.cos(shoulder + elbow) * 20,
+              math.sin(shoulder + elbow) * 20);
+      arms.add([top, elbowAt, hand]);
+    }
+
+    // Keep the lower foot on the ground (y = 78), minus the jump height.
+    final ground = 78 - math.max(legs[0][2].y, legs[1][2].y) - lift;
 
     canvas.save();
-    canvas.translate(w * .5, h * (.49 - bob));
-    final scale = math.min(w, h);
-    canvas.scale(scale / 180, scale / 180);
+    canvas.translate(size.width * .5, size.height * .5);
+    final scale = math.min(size.width, size.height) / 180;
+    canvas.scale(scale, scale);
 
-    // Ground shadow.
-    fill.color = Colors.black.withValues(alpha: .12);
-    canvas.drawOval(Rect.fromCenter(center: Offset(0, 79), width: 90, height: 13), fill);
-
-    // Leg rig: hip -> knee -> ankle. Angles are animated by the motion preset.
-    final hipY = sit ? 24.0 : 22.0;
-    final leftLegA = sit ? 1.18 : swing * (motion == 'Run' ? .72 : .48);
-    final rightLegA = sit ? .28 : -swing * (motion == 'Run' ? .72 : .48);
-    final legLength = sit ? 35.0 : 39.0;
-    Offset legEnd(double angle, double side) => Offset(
-          side * 13 + math.sin(angle) * legLength,
-          hipY + math.cos(angle) * legLength,
+    final sinY = math.sin(yaw);
+    final cosY = math.cos(yaw);
+    double depth(_P3 q) => -q.x * sinY + q.z * cosY;
+    double zoom(_P3 q) => 420 / (420 - depth(q));
+    Offset project(_P3 q) => Offset(
+          (q.x * cosY + q.z * sinY) * zoom(q),
+          (q.y + ground) * zoom(q),
         );
-    final leftKnee = legEnd(leftLegA, -1);
-    final rightKnee = legEnd(rightLegA, 1);
-    final leftFoot = Offset(leftKnee.dx + math.sin(leftLegA * 1.15) * 28, leftKnee.dy + math.cos(leftLegA * 1.15) * 28);
-    final rightFoot = Offset(rightKnee.dx + math.sin(rightLegA * 1.15) * 28, rightKnee.dy + math.cos(rightLegA * 1.15) * 28);
-    line.strokeWidth = 9;
-    canvas.drawLine(Offset(-12, hipY), leftKnee, line);
-    canvas.drawLine(leftKnee, leftFoot, line);
-    canvas.drawLine(Offset(12, hipY), rightKnee, line);
-    canvas.drawLine(rightKnee, rightFoot, line);
-    line.strokeWidth = 8;
-    canvas.drawLine(leftFoot, leftFoot + const Offset(10, 1), line);
-    canvas.drawLine(rightFoot, rightFoot + const Offset(10, 1), line);
 
-    // Body / torso.
-    fill.color = clothes;
-    final torso = Path()
-      ..moveTo(-22, -32)
-      ..quadraticBezierTo(0, -43, 22, -32)
-      ..lineTo(28, 22)
-      ..quadraticBezierTo(0, 32, -28, 22)
-      ..close();
-    canvas.drawPath(torso, fill);
-    line.strokeWidth = 2.5;
-    canvas.drawPath(torso, line);
+    final paint = Paint()..isAntiAlias = true;
+    paint.color = Colors.black.withValues(alpha: .25 - air * .12);
+    canvas.drawOval(
+      Rect.fromCenter(
+          center: const Offset(0, 80), width: 62 - air * 20, height: 12),
+      paint,
+    );
 
-    // Arms: shoulder, elbow and hand joints.
-    final armSwing = moving ? swing * (motion == 'Run' ? .75 : .52) : 0.0;
-    final leftElbow = Offset(-29 + armSwing * 19, -2 + (sit ? 15 : 0));
-    final rightElbow = Offset(29 - armSwing * 19, -2 + (sit ? 15 : 0));
-    final leftHand = motion == 'Talk' || motion == 'Laugh'
-        ? Offset(-42, -20 + math.sin(phase * math.pi * 2) * 5)
-        : Offset(-35 + armSwing * 30, 23);
-    final rightHand = motion == 'Talk' || motion == 'Laugh'
-        ? Offset(42, -20 - math.sin(phase * math.pi * 2) * 5)
-        : Offset(35 - armSwing * 30, 23);
-    line.strokeWidth = 8;
-    canvas.drawLine(Offset(-19, -27), leftElbow, line);
-    canvas.drawLine(leftElbow, leftHand, line);
-    canvas.drawLine(Offset(19, -27), rightElbow, line);
-    canvas.drawLine(rightElbow, rightHand, line);
-    fill.color = skin;
-    canvas.drawCircle(leftHand, 5, fill);
-    canvas.drawCircle(rightHand, 5, fill);
-
-    // Neck and head.
-    fill.color = skin;
-    canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-8, -49, 16, 20), const Radius.circular(5)), fill);
-    canvas.drawCircle(const Offset(0, -66), 24, fill);
-    line.strokeWidth = 2;
-    canvas.drawCircle(const Offset(0, -66), 24, line);
-
-    // Hair silhouette and fringe.
-    fill.color = hair;
-    if (female) {
-      canvas.drawOval(const Rect.fromLTWH(-27, -91, 54, 57), fill);
-      fill.color = skin;
-      canvas.drawOval(const Rect.fromLTWH(-19, -85, 38, 39), fill);
-      fill.color = hair;
-      canvas.drawArc(const Rect.fromLTWH(-21, -88, 42, 27), math.pi, math.pi, false, Paint()..color = hair..style = PaintingStyle.stroke..strokeWidth = 7);
-    } else {
-      canvas.drawArc(const Rect.fromLTWH(-23, -91, 46, 34), math.pi, math.pi, false, Paint()..color = hair..style = PaintingStyle.stroke..strokeWidth = 8);
-      final fringe = Path()..moveTo(-18, -79)..quadraticBezierTo(-3, -91, 8, -80)..lineTo(18, -76)..lineTo(-17, -73)..close();
-      canvas.drawPath(fringe, fill);
+    final parts = <MapEntry<double, void Function()>>[];
+    void limb(_P3 from, _P3 to, double width, Color color) {
+      parts.add(MapEntry((depth(from) + depth(to)) / 2, () {
+        final p1 = project(from);
+        final p2 = project(to);
+        final wide = width * zoom(from);
+        paint
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round;
+        // Dark edge, base colour, then a highlight to look rounded.
+        paint
+          ..color = Color.lerp(color, Colors.black, .35)!
+          ..strokeWidth = wide;
+        canvas.drawLine(p1, p2, paint);
+        paint
+          ..color = color
+          ..strokeWidth = wide * .72;
+        canvas.drawLine(p1, p2, paint);
+        paint
+          ..color = Color.lerp(color, Colors.white, .22)!
+          ..strokeWidth = wide * .25;
+        canvas.drawLine(p1 - Offset(wide * .14, 0), p2 - Offset(wide * .14, 0), paint);
+        paint.style = PaintingStyle.fill;
+      }));
     }
 
-    if (qualityLevel != 'Lite') {
-      // Eyes and eyebrows.
-      final eyeY = -67.0;
-      final eyePaint = Paint()..color = const Color(0xFF241F20);
-      if (surprised) {
-        canvas.drawOval(Rect.fromCenter(center: Offset(-8, eyeY), width: 5, height: 8), eyePaint);
-        canvas.drawOval(Rect.fromCenter(center: Offset(8, eyeY), width: 5, height: 8), eyePaint);
-      } else {
-        canvas.drawCircle(Offset(-8, eyeY), 2.2, eyePaint);
-        canvas.drawCircle(Offset(8, eyeY), 2.2, eyePaint);
-      }
-      final brow = Paint()..color = hair..strokeWidth = 2.3..strokeCap = StrokeCap.round;
-      canvas.drawLine(Offset(-13, angry ? -77 : -74), Offset(-4, angry ? -73 : -75), brow);
-      canvas.drawLine(Offset(4, angry ? -73 : -75), Offset(13, angry ? -77 : -74), brow);
-
-      // Mouth expression / simple talking flap.
-      final mouth = Paint()..color = const Color(0xFF542B2A)..style = PaintingStyle.stroke..strokeWidth = 2.2..strokeCap = StrokeCap.round;
-      if (talk) {
-        final open = 3.0 + (math.sin(phase * math.pi * 8).abs() * 5);
-        canvas.drawOval(Rect.fromCenter(center: const Offset(0, -54), width: 8, height: open), Paint()..color = const Color(0xFF542B2A));
-      } else if (sad) {
-        final path = Path()..moveTo(-6, -51)..quadraticBezierTo(0, -58, 6, -51);
-        canvas.drawPath(path, mouth);
-      } else if (smile) {
-        final path = Path()..moveTo(-7, -57)..quadraticBezierTo(0, -47, 7, -57);
-        canvas.drawPath(path, mouth);
-      } else if (surprised) {
-        canvas.drawOval(Rect.fromCenter(center: const Offset(0, -54), width: 7, height: 10), Paint()..color = const Color(0xFF542B2A));
-      } else {
-        canvas.drawLine(const Offset(-4, -54), const Offset(4, -54), mouth);
-      }
-
-      // Tears for the cry preset.
-      if (motion == 'Cry' || expression == 'Sad') {
-        final tear = Paint()..color = const Color(0xFF64B5E8);
-        canvas.drawOval(Rect.fromCenter(center: Offset(-9, -55 + (phase * 10 % 8)), width: 3, height: 7), tear);
-      }
+    void ball(Offset c, double r, Color color) {
+      paint
+        ..style = PaintingStyle.fill
+        ..shader = RadialGradient(
+          center: const Alignment(-.4, -.4),
+          radius: .95,
+          colors: [
+            Color.lerp(color, Colors.white, .3)!,
+            color,
+            Color.lerp(color, Colors.black, .35)!,
+          ],
+        ).createShader(Rect.fromCircle(center: c, radius: r));
+      canvas.drawCircle(c, r, paint);
+      paint.shader = null;
     }
-    if (qualityLevel == 'Max') {
-      final detail = Paint()
-        ..color = Colors.white.withValues(alpha: .5)
-        ..strokeWidth = 1.8
-        ..strokeCap = StrokeCap.round;
-      canvas.drawLine(const Offset(-12, 12), const Offset(12, 12), detail);
-      canvas.drawCircle(const Offset(0, 27), 2, detail);
-      canvas.drawCircle(const Offset(0, 38), 2, detail);
-      canvas.drawCircle(const Offset(0, 49), 2, detail);
+
+    for (final leg in legs) {
+      limb(leg[0], leg[1], 13, pants);
+      limb(leg[1], leg[2], 11, pants);
+      limb(leg[2], leg[2] + const _P3(0, 0, 9), 9, shoe);
+    }
+    for (final arm in arms) {
+      limb(arm[0], arm[1], 10, shirt);
+      limb(arm[1], arm[2], 8, skin);
+    }
+    limb(const _P3(0, hipY - 36, 0), const _P3(0, hipY - 2, 0), 31, shirt);
+    limb(const _P3(-7, hipY, 0), const _P3(7, hipY, 0), 16, pants);
+
+    const head = _P3(0, hipY - 59, 0);
+    parts.add(MapEntry(depth(head) + 1, () {
+      final centre = project(head);
+      ball(centre + Offset(-sinY * 3, female ? 1 : -3), female ? 18 : 15.5, hair);
+      ball(centre + Offset(sinY * 1.5, 1.5), 15, skin);
+      void eye(double x) {
+        final q = head + _P3(x, -1, 13.5);
+        if (depth(q) <= 0) return;
+        paint.color = Colors.white;
+        canvas.drawCircle(project(q), 2.8, paint);
+        paint.color = hair;
+        canvas.drawCircle(project(q), 1.5, paint);
+      }
+
+      eye(-5);
+      eye(5);
+      final open = talking
+          ? 1.5 + math.sin(phase * math.pi * 12).abs() * 3.5
+          : (expression == 'Surprised' ? 4.0 : 1.5);
+      paint.color = const Color(0xFF5A1F22);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: project(head + const _P3(0, 8, 13)),
+          width: expression == 'Happy' ? 9 : 6,
+          height: open,
+        ),
+        paint,
+      );
+    }));
+
+    parts.sort((x, y) => x.key.compareTo(y.key));
+    for (final part in parts) {
+      part.value();
     }
     canvas.restore();
   }

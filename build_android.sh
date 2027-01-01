@@ -24,7 +24,7 @@ flutter analyze --no-fatal-infos
 printf '\n== Unit and widget tests ==\n'
 flutter test
 printf '\n== Build release APK ==\n'
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64
 
 APK="$ROOT/build/app/outputs/flutter-apk/app-release.apk"
 if [[ ! -s "$APK" ]]; then
